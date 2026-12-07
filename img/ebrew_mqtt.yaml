@@ -1,0 +1,416 @@
+# ==============================================================================
+# E-Brew STM8S207 MQTT Configuration for Home Assistant
+# - Place this file in /config/ebrew_mqtt.yaml
+# - Add to configuration.yaml: mqtt: !include ebrew_mqtt.yaml
+# ==============================================================================
+
+sensor:
+  # --- Temperature sensors ---
+  - name: "LM35 Temperature"
+    unique_id: "brewery_temp_lm35"
+    state_topic: "brewery/temps/lm35"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    availability_topic: "brewery/status"
+    device: &brewery_device
+      identifiers: ["brew_stm8s207"]
+      name: "Brew STM8S207"
+      manufacturer: "Emile"
+      model: "brew HW v4.30"
+
+  - name: "HLT Temperature (i2c)"
+    unique_id: "brewery_temp_thlt_i2c"
+    state_topic: "brewery/temps/thlt_i2c"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "HLT Temperature (ow1)"
+    unique_id: "brewery_temp_thlt_ow1"
+    state_topic: "brewery/temps/thlt_ow1"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "HLT Temperature (ow2)"
+    unique_id: "brewery_temp_thlt_ow2"
+    state_topic: "brewery/temps/thlt_ow2"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "MLT Temperature (i2c)"
+    unique_id: "brewery_temp_tmlt_i2c"
+    state_topic: "brewery/temps/tmlt_i2c"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "MLT Temperature (ow1)"
+    unique_id: "brewery_temp_tmlt_ow1"
+    state_topic: "brewery/temps/tmlt_ow1"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "MLT Temperature (ow2)"
+    unique_id: "brewery_temp_tmlt_ow2"
+    state_topic: "brewery/temps/tmlt_ow2"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "CFC Temperature"
+    unique_id: "brewery_temp_tcfc"
+    state_topic: "brewery/temps/tcfc"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "BK Temperature"
+    unique_id: "brewery_temp_tbk"
+    state_topic: "brewery/temps/tbk"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "Power Phases"
+    unique_id: "brewery_info_phases"
+    state_topic: "brewery/info/phases"
+    icon: "mdi:lightning-bolt"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "Delayed Start Status"
+    unique_id: "brewery_delay_status"
+    state_topic: "brewery/delay/status"
+    icon: "mdi:timer-sand"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "Delayed Start Timer"
+    unique_id: "brewery_delay_timer"
+    state_topic: "brewery/delay/timer"
+    unit_of_measurement: "min"
+    icon: "mdi:timer-outline"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  # --- Diagnostic Info ---
+  - name: "Firmware Version"
+    unique_id: "brewery_info_version"
+    state_topic: "brewery/info/version"
+    icon: "mdi:chip"
+    entity_category: diagnostic
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "IP Address"
+    unique_id: "brewery_info_ip"
+    state_topic: "brewery/info/ip"
+    icon: "mdi:ip-network"
+    entity_category: diagnostic
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "Device Name"
+    unique_id: "brewery_info_name"
+    state_topic: "brewery/info/name"
+    icon: "mdi:tag-text-outline"
+    entity_category: diagnostic
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "MAC Address"
+    unique_id: "brewery_info_mac"
+    state_topic: "brewery/info/mac"
+    icon: "mdi:ethernet"
+    entity_category: diagnostic
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  # --- 4 Flowmeters ---
+  - name: "Flow 1 (HLT -> MLT)"
+    unique_id: "brewery_flow1"
+    state_topic: "brewery/flows/f1"
+    icon: "mdi:water-pump"
+    state_class: total_increasing
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "Flow 2 (MLT -> Boil)"
+    unique_id: "brewery_flow2"
+    state_topic: "brewery/flows/f2"
+    icon: "mdi:water-pump"
+    state_class: total_increasing
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "Flow 3 (CFC Out)"
+    unique_id: "brewery_flow3"
+    state_topic: "brewery/flows/f3"
+    icon: "mdi:water-pump"
+    state_class: total_increasing
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "Flow 4 (MLT Return)"
+    unique_id: "brewery_flow4"
+    state_topic: "brewery/flows/f4"
+    icon: "mdi:water-pump"
+    state_class: total_increasing
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+number:
+  - name: "HLT Power"
+    unique_id: "brewery_hlt_pwr"
+    command_topic: "brewery/hlt/pwr/set"
+    state_topic: "brewery/hlt/pwr/state"
+    min: 0
+    max: 100
+    step: 1
+    unit_of_measurement: "%"
+    mode: box
+    icon: "mdi:flash"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "BK Power"
+    unique_id: "brewery_bk_pwr"
+    command_topic: "brewery/bk/pwr/set"
+    state_topic: "brewery/bk/pwr/state"
+    min: 0
+    max: 100
+    step: 1
+    unit_of_measurement: "%"
+    mode: box
+    icon: "mdi:flash"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "Delayed Start Time"
+    unique_id: "brewery_delay_time"
+    command_topic: "brewery/delay/time/set"
+    state_topic: "brewery/delay/time/state"
+    min: 1
+    max: 1440
+    step: 1
+    unit_of_measurement: "min"
+    mode: box
+    icon: "mdi:clock-edit-outline"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+switch:
+  # --- 2 Pumps ---
+  - name: "Pump 1"
+    unique_id: "brewery_pump_1"
+    command_topic: "brewery/pumps/p1/set"
+    state_topic: "brewery/pumps/p1/state"
+    payload_on: "ON"
+    payload_off: "OFF"
+    icon: "mdi:pump"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "Pump 2"
+    unique_id: "brewery_pump_2"
+    command_topic: "brewery/pumps/p2/set"
+    state_topic: "brewery/pumps/p2/state"
+    payload_on: "ON"
+    payload_off: "OFF"
+    icon: "mdi:pump"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  # --- 2 Gasvalves ---
+  - name: "HLT Gas"
+    unique_id: "brewery_hlt_gas"
+    command_topic: "brewery/hlt/g/set"
+    state_topic: "brewery/hlt/g/state"
+    payload_on: "ON"
+    payload_off: "OFF"
+    icon: "mdi:fire"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "BK Gas"
+    unique_id: "brewery_bk_g"
+    command_topic: "brewery/bk/g/set"
+    state_topic: "brewery/bk/g/state"
+    payload_on: "ON"
+    payload_off: "OFF"
+    icon: "mdi:fire"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  # --- 2 x 3 Phase Heaters ---
+  - name: "HLT E1"
+    unique_id: "brewery_hlt_e1"
+    command_topic: "brewery/hlt/e1/set"
+    state_topic: "brewery/hlt/e1/state"
+    payload_on: "ON"
+    payload_off: "OFF"
+    icon: "mdi:fire"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "HLT E2"
+    unique_id: "brewery_hlt_e2"
+    command_topic: "brewery/hlt/e2/set"
+    state_topic: "brewery/hlt/e2/state"
+    payload_on: "ON"
+    payload_off: "OFF"
+    icon: "mdi:fire"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "HLT E3"
+    unique_id: "brewery_hlt_e3"
+    command_topic: "brewery/hlt/e3/set"
+    state_topic: "brewery/hlt/e3/state"
+    payload_on: "ON"
+    payload_off: "OFF"
+    icon: "mdi:fire"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "BK E1"
+    unique_id: "brewery_bk_e1"
+    command_topic: "brewery/bk/e1/set"
+    state_topic: "brewery/bk/e1/state"
+    payload_on: "ON"
+    payload_off: "OFF"
+    icon: "mdi:fire"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "BK E2"
+    unique_id: "brewery_bk_e2"
+    command_topic: "brewery/bk/e2/set"
+    state_topic: "brewery/bk/e2/state"
+    payload_on: "ON"
+    payload_off: "OFF"
+    icon: "mdi:fire"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "BK E3"
+    unique_id: "brewery_bk_e3"
+    command_topic: "brewery/bk/e3/set"
+    state_topic: "brewery/bk/e3/state"
+    payload_on: "ON"
+    payload_off: "OFF"
+    icon: "mdi:fire"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  # --- 8 Magneetkleppen ---
+  - name: "Valve 1"
+    unique_id: "brewery_v1"
+    command_topic: "brewery/valves/v1/set"
+    state_topic: "brewery/valves/v1/state"
+    payload_on: "ON"
+    payload_off: "OFF"
+    icon: "mdi:pipe-valve"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "Valve 2"
+    unique_id: "brewery_v2"
+    command_topic: "brewery/valves/v2/set"
+    state_topic: "brewery/valves/v2/state"
+    payload_on: "ON"
+    payload_off: "OFF"
+    icon: "mdi:pipe-valve"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "Valve 3"
+    unique_id: "brewery_v3"
+    command_topic: "brewery/valves/v3/set"
+    state_topic: "brewery/valves/v3/state"
+    payload_on: "ON"
+    payload_off: "OFF"
+    icon: "mdi:pipe-valve"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "Valve 4"
+    unique_id: "brewery_v4"
+    command_topic: "brewery/valves/v4/set"
+    state_topic: "brewery/valves/v4/state"
+    payload_on: "ON"
+    payload_off: "OFF"
+    icon: "mdi:pipe-valve"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "Valve 5"
+    unique_id: "brewery_v5"
+    command_topic: "brewery/valves/v5/set"
+    state_topic: "brewery/valves/v5/state"
+    payload_on: "ON"
+    payload_off: "OFF"
+    icon: "mdi:pipe-valve"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "Valve 6"
+    unique_id: "brewery_v6"
+    command_topic: "brewery/valves/v6/set"
+    state_topic: "brewery/valves/v6/state"
+    payload_on: "ON"
+    payload_off: "OFF"
+    icon: "mdi:pipe-valve"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "Valve 7"
+    unique_id: "brewery_v7"
+    command_topic: "brewery/valves/v7/set"
+    state_topic: "brewery/valves/v7/state"
+    payload_on: "ON"
+    payload_off: "OFF"
+    icon: "mdi:pipe-valve"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  - name: "Valve 8"
+    unique_id: "brewery_v8"
+    command_topic: "brewery/valves/v8/set"
+    state_topic: "brewery/valves/v8/state"
+    payload_on: "ON"
+    payload_off: "OFF"
+    icon: "mdi:pipe-valve"
+    availability_topic: "brewery/status"
+    device: *brewery_device
+
+  # --- Delayed Start ---
+  - name: "Delayed Start Enable"
+    unique_id: "brewery_delay_enable"
+    command_topic: "brewery/delay/enable/set"
+    state_topic: "brewery/delay/enable/state"
+    payload_on: "ON"
+    payload_off: "OFF"
+    icon: "mdi:timer-play-outline"
+    availability_topic: "brewery/status"
+    device: *brewery_device

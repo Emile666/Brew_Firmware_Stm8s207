@@ -32,16 +32,16 @@ extern uint8_t dhcpDnsServerIp[4];
 // XXX: don't make assumptions about the value of MAX_SOCK_NUM.
 uint8_t  Ethernet_state[MAX_SOCK_NUM] = { 0, };
 uint16_t Ethernet_server_port[MAX_SOCK_NUM] = { 0, };
-
-uint8_t dnsServerAddress[4];
+uint8_t  dnsServerAddress[4];
+char     smac[25];
 
 int Ethernet_begin(void)
 {
-  uint8_t mac_address[6] = {0,};
   uint8_t tmp[4] = {0,0,0,0};
   int ret = 0;
   char s[35];
   uint16_t ver = 0x00;
+  uint8_t  mac_address[6] = {0,};
   
   // Initialize the basic info
   uart_printf("w5500_init():");
@@ -51,8 +51,8 @@ int Ethernet_begin(void)
   sprintf(s," ver. 0x%02x\nread MAC: ",ver);          
   uart_printf(s);
   w5500_read_common_register(SHAR ,mac_address);
-  sprintf(s,"%02x:%02x:%02x:%02x:%02x:%02x ",mac_address[0],mac_address[1],mac_address[2],mac_address[3],mac_address[4],mac_address[5]);
-  uart_printf(s);
+  sprintf(smac,"%02x:%02x:%02x:%02x:%02x:%02x ",mac_address[0],mac_address[1],mac_address[2],mac_address[3],mac_address[4],mac_address[5]);
+  uart_printf(smac);
   if (!(mac_address[0] | mac_address[1] | mac_address[2] | mac_address[3] | mac_address[4] | mac_address[5]))
   {
        if (ver == 0x04)

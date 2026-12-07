@@ -18,6 +18,8 @@
   You should have received a copy of the GNU General Public License
   along with this software.  If not, see <http://www.gnu.org/licenses/>.
   ================================================================== */ 
+#include <string.h>
+#include <stdio.h>
 #include "misc.h"
 
 void init_moving_average(ma *p, uint8_t N, float init_val)
@@ -95,3 +97,39 @@ void slope_limiter(const int16_t lim, const int16_t Told, int16_t *Tnew)
    else if (diff < -lim) *Tnew =  Told - lim;
    // else: do nothing, Tnew is within slope limits
 } // slope_limiter()
+
+/*------------------------------------------------------------------
+  Purpose  : This function converts a temperature in Q8.7 format
+             into a string with 2 decimals
+  Variables:
+     *name : The string to store the decimal number in
+    val_87 : The temperature in Q8.7 format
+  Returns  : -
+  ------------------------------------------------------------------*/
+void temp87tos(char *name, int16_t val_87)
+{
+   uint16_t temp, frac_16, v87;
+   char     s2[12];
+   
+   name[0] = '\0';
+   if (val_87 < 0) 
+   {
+       v87 = (uint16_t)(-val_87); // make positive if negative
+       strcat(name,"-");
+   } // if
+   else v87 =  (uint16_t)val_87;
+   
+   temp     = v87 >> 7;           // The integer part of the sensor value
+   frac_16  = v87 & 0x007f;       // The fractional part of the sensor value
+   frac_16 *= 25;                 // 100 / 128 = 25 / 32
+   frac_16 += 16;                 // 0.5 for rounding
+   frac_16 >>= 5;                 // SHR 5 = divide by 32
+   if (frac_16 >= 100)            // Voorkom .100 bij afronden van .996
+   {
+       temp++;
+       frac_16 = 0;
+   } // if
+   sprintf(s2,"%u.%02u" ,temp,frac_16);
+   strcat(name,s2);               // store result back in *name
+} // temp87tos()
+

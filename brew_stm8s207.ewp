@@ -1714,6 +1714,12 @@
         <name>$PROJ_DIR$\misc.h</name>
     </file>
     <file>
+        <name>$PROJ_DIR$\mqtt_client.c</name>
+    </file>
+    <file>
+        <name>$PROJ_DIR$\mqtt_client.h</name>
+    </file>
+    <file>
         <name>$PROJ_DIR$\one_wire.c</name>
     </file>
     <file>

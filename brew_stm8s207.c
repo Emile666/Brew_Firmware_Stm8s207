@@ -37,13 +37,15 @@
 #include "one_wire.h"
 #include "max7219.h"
 #include "webserver.h"
+#include "mqtt_client.h"
+#include "misc.h"
     
 extern char rs232_inbuf[];
 
 // Global variables
 uint8_t      local_ip[4]      = {0,0,0,0}; // local IP address, gets a value from init_WIZ550IO_module() -> dhcp_begin()
 uint16_t     local_port;                   // local port number read back from wiz550i module
-const char  *ebrew_revision   = "$Revision: 2.14 $"; // ebrew revision number
+const char  *ebrew_revision   = "$Revision: 2.15 $"; // ebrew revision number
 bool         ethernet_WIZ550i = true;	   // true = start WIZ550i at power-up
 uint8_t      phases_present   = PHASE_L1;  // bit 0: Phase 1 (always set), bit 1: Phase L2, bit 2: Phase L3
 
@@ -52,7 +54,20 @@ extern uint8_t  remoteIP[4]; // remote IP address for the incoming packet whilst
 extern uint16_t remotePort;  // remote port for the incoming packet whilst it's being processed 
 extern uint8_t  _sock;       // socket ID for Wiz5100
 unsigned char   udp_rcv_buf[UDP_TX_PACKET_MAX_SIZE]; // buffer to hold incoming packet]
+
+extern char  smac[];              // Defined in Ethernet.c
+
+extern char     mqtt_user[20];    // mqtt username for MQTT broker login
+extern char     mqtt_pass[20];    // mqtt password for MQTT broker login
+extern char     mqtt_brew[20];    // mqtt unique brewery name: 'brewery' + HW_ID
+extern char     mqtt_name[20];    // mqtt unique name: 'Brew_STM8S207_' + HW_ID
 uint8_t         enable_webserver; // enable or disable webserver
+uint8_t         enable_mqtt;      // enable or disable MQTT client
+
+//-----------------------------------
+// MQTT configuration & variables
+//-----------------------------------
+uint8_t  mqtt_broker_ip[4]   = {192, 168, 1, 223}; // IP-adres van Home Assistant / Mosquitto broker
 
 // The following variables are needed for the buzzer
 extern bool     bz_on;      // true = buzzer is enabled
@@ -387,6 +402,7 @@ void pwm_task(void)
    max7219_write(MAX7219_DIG2 | max7219dig2);
    
    uart3_command_handler(); // get ultrasonic sensor info
+   mqtt_publish_task();     // update values for mqtt broker
    
    if (++cntr > 100) cntr = 1; // reset time-division counter
 } // pwm_task()
@@ -721,7 +737,6 @@ uint8_t init_WIZ550IO_module(void)
     char     s[40];   // Needed for uart_printf() and sprintf()
     uint8_t  bufr[8]; // Needed for w5500_read_common_register()
     uint8_t  ret,x;
-    uint16_t y;
     
     //---------------------------------------------------------------
     // Reset WIZ550IO Ethernet module
@@ -742,28 +757,13 @@ uint8_t init_WIZ550IO_module(void)
     // 1. Start UDP server on port EBREW_PORT_NR
     //---------------------------------------------------------------
     x = udp_begin(EBREW_PORT_NR);           // init. UDP protocol
-    sprintf(s,"udp_begin():%s, sock=%d\n",x ? "ok":"err",_sock);   
-    uart_printf(s);
-    x = w5500_read_socket_register(_sock, Sn_MR, bufr);
-    sprintf(s,"MR=%d, ",x);                        
-    uart_printf(s);
-    local_port = w5500_read_socket_register(_sock, Sn_PORT, bufr);
-    sprintf(s,"PORT=%d, ",local_port);		  
-    uart_printf(s);
-    x = w5500_read_socket_register(_sock, Sn_SR, bufr);
-    sprintf(s, "SR=0x%02X, ", x);                          
-    uart_printf(s);
-    y = w5500_getTXFreeSize(_sock);
-    sprintf(s,"TXfree=%d, ",y);			  
-    uart_printf(s);
-    y = w5500_getRXReceivedSize(_sock);
-    sprintf(s,"RXrecv=%d\n",y);			  
-    uart_printf(s);
+    uart_printf("udp_begin(): ");
+    print_socket_details(_sock);
     
     //---------------------------------------------------------------
     // 2. Init WEB-server on port 80
     //---------------------------------------------------------------
-    init_webserver();
+    init_webserver(); // includes print_socket_details() TODO!
     
     //---------------------------------------------------------------
     // 3. Print Network Configuration
@@ -777,6 +777,11 @@ uint8_t init_WIZ550IO_module(void)
     for (x = 0; x < 4; x++) local_ip[x] = bufr[x]; // copy IP address
     sprintf(s,":%d\n",local_port); // add local port as read back from wiz550io module
     uart_printf(s);
+    
+    //---------------------------------------------------------------
+    // 4. Init MQTT Client on port 1883
+    //---------------------------------------------------------------
+    mqtt_init(MQTT_SOCKET, mqtt_broker_ip, 1883, mqtt_callback);
     return 1; // success
 } // init_WIZ550IO_module()
 
@@ -787,10 +792,11 @@ uint8_t init_WIZ550IO_module(void)
   ------------------------------------------------------------------*/
 int main(void)
 {
-    char    s[40];     // Needed for uart_printf() and sprintf()
-    int	    udp_packet_size;
-    uint8_t clk;       // which clock is active
-    uint8_t x0,x1,x2;
+    char     s[40];     // Needed for uart_printf() and sprintf()
+    int	     udp_packet_size;
+    uint8_t  clk;       // which clock is active
+    uint8_t  x0,x1,x2;
+    uint32_t mqtt_last_reconnect = 0; // Timer for non-blocking reconnect
     
     __disable_interrupt();
     //-------------------------------------------------------------------
@@ -809,7 +815,7 @@ int main(void)
     max7219_init();            // Init. MAX7219 on SPI-bus
     
     check_and_init_eeprom();   // EEPROM init.
-    read_eeprom_parameters();  // Read EEPROM value for ETHUSB and delayed-start
+    read_eeprom_parameters();  // Read EEPROM value for ETHUSB + MQTT-info
 	
     //---------------------------------------------------------------
     // Init. Moving Average Filters for Measurements
@@ -896,6 +902,7 @@ int main(void)
         } // switch
         if (ethernet_WIZ550i) // only true after an E1 command
         {
+            // 1. Handle UDP commands at port EBREW_PORT_NR
             udp_packet_size = udp_parsePacket();
             if ((udp_packet_size) && (udp_packet_size < UDP_TX_PACKET_MAX_SIZE))
             {
@@ -904,8 +911,31 @@ int main(void)
                 ethernet_command_handler((char *)udp_rcv_buf);
             } // if	
             
-            // 2. Handle incoming HTTP webserver requests
-            run_webserver();
+            run_webserver(); // 2. Handle incoming HTTP webserver requests
+            
+            if (!mqtt_connected()) // 3. Handle MQTT connection & incoming messages
+            {
+                uint32_t now = millis();
+                if (now - mqtt_last_reconnect >= 5000UL) // Probeer elke 5 sec opnieuw
+                {
+                    mqtt_last_reconnect = now;
+                    if (mqtt_connect(mqtt_name,mqtt_user,mqtt_pass,"brewery/status",0,true,"offline"))
+                    {
+                        uart_printf("mqtt_init(): ");
+                        print_socket_details(MQTT_SOCKET); // print connection details to UART
+                        mqtt_publish("brewery/status", "online", true);
+                        mqtt_publish("brewery/info/name", mqtt_name, true); // unique name based on HW-id
+                        memcpy(s, &ebrew_revision[11], 4);
+                        s[4] = '\0';
+                        mqtt_publish("brewery/info/version",s,true); // version info
+                        sprintf(s,"%d.%d.%d.%d:%d",local_ip[0],local_ip[1],local_ip[2],local_ip[3],EBREW_PORT_NR);
+                        mqtt_publish("brewery/info/ip",s,true);     // send IP address + port number
+                        mqtt_publish("brewery/info/mac",smac,true); // send MAC address
+                        mqtt_subscribe("brewery/+/+/set");
+                    } // if
+                } // if
+            } // if
+            else mqtt_loop(); // main MQTT loop
         } // if
     } // while()
 } // main()

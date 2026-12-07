@@ -33,5 +33,10 @@ typedef struct _ma
 void  init_moving_average(ma *p, uint8_t N, float init_val);
 float moving_average(ma *p, float x);
 void  slope_limiter(const int16_t lim, const int16_t Told, int16_t *Tnew);
+void  temp87tos(char *name, int16_t val_87);
 
+static inline uint8_t max_u8(uint8_t a, uint8_t b)
+{
+    return (a > b) ? a : b;
+};
 #endif

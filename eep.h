@@ -31,8 +31,10 @@
 #define EEPARB_IP2            (0x10) /* 16-bit */
 #define EEPARB_IP3            (0x12) /* 16-bit */
 #define EEPARB_HW_ID          (0x14) /* 16-bit */
+#define EEPARB_MQTT_ENABLE    (0x1A) /* 8-bit */
 #define EEPARB_WEBSERVER      (0x1C) /* 8-bit */
-
+#define EEPARB_MQTT_USER      (0x20) /* Max. 16 bytes */
+#define EEPARB_MQTT_PASSWORD  (0x30) /* Max. 16 bytes */
 #define NO_INIT               (0xFF)
 #define USE_ETH               (0x00)
 #define USE_USB               (0xFF)

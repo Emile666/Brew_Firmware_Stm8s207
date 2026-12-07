@@ -17,7 +17,9 @@
   You should have received a copy of the GNU General Public License
   along with this software.  If not, see <http://www.gnu.org/licenses/>.
   ================================================================== */ 
+#include <stdio.h>
 #include "socket.h"
+#include "uart.h"
 
 static uint16_t local_port;
 
@@ -49,6 +51,39 @@ bool ipequ(uint8_t *str1, uint8_t *str2)
 	return      true;
 	else return false;
 } // ipequ()
+
+/*------------------------------------------------------------------
+  Purpose  : Print W5500 registers, belonging to a socket
+  Variables: 
+      str1 : IP address 1
+      str2 : IP address 2
+  Returns  : -
+  ------------------------------------------------------------------*/
+void print_socket_details(uint8_t sock)
+{
+    char     s[30];   // Needed for uart_printf() and sprintf()
+    uint8_t  x;
+    uint16_t y;
+    uint8_t  bufr[8]; // Needed for w5500_read_common_register()
+    
+    sprintf(s, "ok, sock=%d\n", sock);        
+    uart_printf(s);
+    x = w5500_read_socket_register(sock, Sn_MR, bufr);
+    sprintf(s, "MR=%d, ", x);                              
+    uart_printf(s);
+    y = w5500_read_socket_register(sock, Sn_PORT, bufr);
+    sprintf(s, "PORT=%d, ", y);                            
+    uart_printf(s);
+    x = w5500_read_socket_register(sock, Sn_SR, bufr);
+    sprintf(s, "SR=0x%02X, ", x);                          
+    uart_printf(s);
+    y = w5500_getTXFreeSize(sock);
+    sprintf(s, "TXfree=%d, ", y);                          
+    uart_printf(s);
+    y = w5500_getRXReceivedSize(sock);
+    sprintf(s,"RXrecv=%d\n",y);			  
+    uart_printf(s);
+} // print_socket_details()
 
 /**
  * @brief	This Socket function initialize the channel in particular mode, and set the port and wait for W5500 done it.

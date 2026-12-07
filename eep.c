@@ -18,11 +18,17 @@
   You should have received a copy of the GNU General Public License
   along with this software.  If not, see <http://www.gnu.org/licenses/>.
   ================================================================== */ 
+#include <stdio.h>
 #include "eep.h"
 
-extern bool ethernet_WIZ550i;
-extern bool delayed_start_enable; // true = delayed start is enabled
-extern uint8_t enable_webserver;  // 1 = webserver is enabled
+extern bool    ethernet_WIZ550i;
+extern bool    delayed_start_enable; // true = delayed start is enabled
+extern uint8_t enable_webserver;     // 1 = webserver is enabled
+extern uint8_t enable_mqtt;          // 1 = MQTT is enabled
+extern char    mqtt_user[20];        // mqtt username for MQTT broker login
+extern char    mqtt_pass[20];        // mqtt password for MQTT broker login
+extern char    mqtt_brew[20];        // mqtt unique brewery name: 'brewery' + HW_ID
+extern char    mqtt_name[20];        // mqtt unique name: 'Brew_STM8S207_' + HW_ID
 
 /*-----------------------------------------------------------------------------
   Purpose  : This function reads a (8-bit) value from the STM8 EEPROM.
@@ -103,6 +109,12 @@ void eep_write16(uint8_t eep_address,uint16_t data)
     FLASH_IAPSR_DUL = 0;    // write-protect EEPROM again
 } // eep_write16()
 
+/*-----------------------------------------------------------------------------
+  Purpose  : This function is called at power-up and initialises
+             eeprom related variables
+  Variables: -
+  Returns  : -
+  ---------------------------------------------------------------------------*/
 void check_and_init_eeprom(void)
 {
     uint8_t x;
@@ -113,18 +125,56 @@ void check_and_init_eeprom(void)
         eep_write8(EEPARB_INIT  , 0x01);         // Eeprom init. flag
         eep_write8(EEPARB_ETHUSB, USE_USB);      // Default: Use USB
         eep_write8(EEPARB_HW_ID, 0x01);          // PCB HW ID number
+        eep_write8(EEPARB_MQTT_ENABLE,0);        // disable MQTT client
         eep_write8(EEPARB_WEBSERVER,0);          // disable webserver
     } // if
     enable_webserver = eep_read8(EEPARB_WEBSERVER);
+    enable_mqtt      = eep_read8(EEPARB_MQTT_ENABLE);
 } // check_and_init_eeprom()
 
+/*-----------------------------------------------------------------------------
+  Purpose  : This function reads a number of MQTT strings from eeprom.
+  Variables: -
+  Returns  : -
+  ---------------------------------------------------------------------------*/
+void read_mqtt_strings(void)
+{
+  uint8_t i = 0;
+  char    ch;
+  
+  while ((i < 16) && ((ch = eep_read8(EEPARB_MQTT_USER+i)) != '\0'))
+  {
+    mqtt_user[i++] = ch;
+  } // while
+  mqtt_user[i] = '\0'; // terminate string
+  i = 0;
+  while ((i < 16) && ((ch = eep_read8(EEPARB_MQTT_PASSWORD+i)) != '\0'))
+  {
+    mqtt_pass[i++] = ch;
+  } // while
+  mqtt_pass[i] = '\0'; // terminate string
+  sprintf(mqtt_brew,"brewery%d/"      ,eep_read8(EEPARB_HW_ID));
+  sprintf(mqtt_name,"Brew_STM8S207_%d",eep_read8(EEPARB_HW_ID));
+} // read_mqtt_strings()
+
+/*-----------------------------------------------------------------------------
+  Purpose  : This function reads ETH and MQTT data from eeprom
+  Variables: -
+  Returns  : -
+  ---------------------------------------------------------------------------*/
 void read_eeprom_parameters(void)
 {
     if (eep_read8(EEPARB_ETHUSB) == USE_ETH)
          ethernet_WIZ550i = true;
     else ethernet_WIZ550i = false;
+    read_mqtt_strings(); // MQTT username & password
 } // read_eeprom_parameters()
 
+/*-----------------------------------------------------------------------------
+  Purpose  : This function write ETH data to eeprom
+  Variables: -
+  Returns  : -
+  ---------------------------------------------------------------------------*/
 void write_eeprom_parameters(void)
 {
     if (ethernet_WIZ550i)

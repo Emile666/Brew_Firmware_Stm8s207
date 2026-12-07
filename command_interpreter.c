@@ -39,6 +39,9 @@ extern bool       ethernet_WIZ550i;
 extern uint8_t    local_ip[4];         // local IP address received from dhcp_begin()
 extern const char *ebrew_revision;     // ebrew CVS revision number
 extern uint8_t    phases_present;      // bit 0: Phase 1 (always set), bit 1: Phase L2, bit 2: Phase L3
+extern char       mqtt_user[20];       // mqtt username for MQTT broker login
+extern char       mqtt_pass[20];       // mqtt password for MQTT broker login
+extern uint8_t    enable_mqtt;         // enable or disable MQTT client
 
 extern uint8_t    hlt_elec1_pwm;       // PWM signal (0-100 %) for HLT Electric heating-element 1
 extern uint8_t    hlt_elec2_pwm;       // PWM signal (0-100 %) for HLT Electric heating-element 2
@@ -199,7 +202,7 @@ uint8_t rs232_command_handler(void)
   
   if (!cmd_rcvd && uart_kbhit())
   { // A new character has been received
-    ch = tolower(uart_getc()); // get character as lowercase
+    ch = uart_getc(); // get character as lowercase
 	switch (ch)
 	{
             case '\r': break;
@@ -378,6 +381,7 @@ void process_pwm_signal(uint8_t pwm_ch, uint8_t pwm_val, uint8_t enable)
   Variables: err   : 1 = error when reading the temperature sensor
              name  : the string with the sensor name, also returns the result
 	     val_87: the actual value of the temperature sensor in Q8.7 format
+             last  : 0: add colon, 1: add newline, 2: add nothing
   Returns  : -
   ---------------------------------------------------------------------------*/
 void process_temperatures(uint8_t err, char *name, int16_t val_87, uint8_t last)
@@ -404,8 +408,9 @@ void process_temperatures(uint8_t err, char *name, int16_t val_87, uint8_t last)
        frac_16 *= 25;                 // 100 / 128 = 25 / 32
        frac_16 += 16;                 // 0.5 for rounding
        frac_16 >>= 5;                 // SHR 5 = divide by 32
-       if (last) sprintf(s2,"%d.%02d\n",temp,frac_16);
-       else      sprintf(s2,"%d.%02d," ,temp,frac_16);
+       sprintf(s2,"%d.%02d",temp,frac_16);
+       if (last == 1)      strcat(s2,"\n"); 
+       else if (last == 0) strcat(s2,",");
        strcat(name,s2);               // store result back in *name
    } // else
 } // process_temperatures()
@@ -414,7 +419,8 @@ void process_temperatures(uint8_t err, char *name, int16_t val_87, uint8_t last)
   Purpose  : Builds a string that can be returned via RS232/Ethernet.
   Variables:
   	 flownr: [1..4] Number of flowsensor
-       name: the string with the sensor name. Also used to return the result.
+         name  : the string with the sensor name. Also used to return the result.
+         last  : 0: add colon, 1: add newline, 2: add nothing
   Returns  : -
   ---------------------------------------------------------------------------*/
 void process_flows(uint32_t flow_val, char *name, uint8_t last)
@@ -471,6 +477,10 @@ void list_all_tasks(bool rs232_udp)
      E2           : get status of Ethernet / USB connection
      E3           : set HW ID, byte is used as last byte of MAC-address
      E4 [0,1]     : enable (1) or disable (0) webserver
+     E5 [0,1]     : enable (1) or disable (0) MQTT client
+     E6           : Set MQTT username (max. 16 bytes)
+     E7           : Set MQTT password (max. 16 bytes)
+     E8           : Show both MQTT username and password
    - H0...H100    : PID-output for HLT, needed for:
                     - PWM output for modulating gas-valve (N0=0)
                     - Time-Division ON/OFF signal for Non-Modulating gas-valve (N0=1)
@@ -496,9 +506,10 @@ uint8_t execute_single_command(char *s, bool rs232_udp)
    uint8_t  num  = atoi(&s[1]); // convert number in command (until space is found)
    uint8_t  rval = NO_ERR;
    uint16_t temp;
-   char     s2[60]; // Used for printing to RS232 port
+   uint8_t  i = 0;
+   char     ch, s2[60]; // Used for printing to RS232 port
    
-   switch (s[0])
+   switch (tolower(s[0]))
    {
 	   case 'a': // Read Temperatures and Flows
                pri(rs232_udp); // Init. print function
@@ -599,6 +610,8 @@ uint8_t execute_single_command(char *s, bool rs232_udp)
                    pr(rs232_udp,s2); // print to UART or ETH
                    sprintf(s2,"Webserver %s\n",(uint8_t)eep_read8(EEPARB_WEBSERVER) ? "ON" : "OFF");
                    pr(rs232_udp,s2); // print to UART or ETH
+                   sprintf(s2,"MQTT client %s\n",(uint8_t)eep_read8(EEPARB_MQTT_ENABLE) ? "ON" : "OFF");
+                   pr(rs232_udp,s2); // print to UART or ETH
                    pre(rs232_udp);   // End print function
                } // else if
                else if (num == 3)
@@ -624,6 +637,66 @@ uint8_t execute_single_command(char *s, bool rs232_udp)
                     pr(rs232_udp,s2); // print to UART or ETH
                     pre(rs232_udp);   // End print function
                   } // else
+               } // else if
+               else if (num == 5)
+               {  // enable of disable MQTT client 
+                  temp = atoi(&s[3]);
+                  if (temp > 1) rval = ERR_NUM; // error if not 0 or 1
+                  else 
+                  {
+                    enable_mqtt = temp; // enable (1) or disable (0) MQTT client
+                    eep_write8(EEPARB_MQTT_ENABLE, (uint8_t)temp); // MQTT client enable/disable
+                    pri(rs232_udp);   // Init. print function
+                    sprintf(s2,"MQTT %s\n", temp ? "enabled" : "disabled");
+                    pr(rs232_udp,s2); // print to UART or ETH
+                    pre(rs232_udp);   // End print function
+                  } // else
+               } // else if
+               else if (num == 6)
+               {  // Set MQTT username
+                  i = 3;
+                  while ((i < 19) && ((ch = s[i]) != '\n') && (ch != '\0'))
+                  {
+                    eep_write8(EEPARB_MQTT_USER+i-3,ch);
+                    mqtt_user[i-3] = ch;
+                    i++;
+                  } // while
+                  if (i < 19) eep_write8(EEPARB_MQTT_USER+i-3,'\0'); // terminate string
+                  mqtt_user[i-3] = '\0'; // terminate string
+               } // else if
+               else if (num == 7)
+               {  // Set MQTT password
+                  i = 3;
+                  while ((i < 19) && ((ch = s[i]) != '\n') && (ch != '\0'))
+                  {
+                    eep_write8(EEPARB_MQTT_PASSWORD+i-3,ch);
+                    mqtt_pass[i-3] = ch;
+                    i++;
+                  } // while
+                  if (i < 19) eep_write8(EEPARB_MQTT_PASSWORD+i-3,'\0'); // terminate string    
+                  mqtt_pass[i-3] = '\0'; // terminate string
+               } // else if
+               else if (num == 8)
+               {  // Show MQTT username + password
+                  i = 0;
+                  while ((i < 16) && ((ch = eep_read8(EEPARB_MQTT_USER+i)) != '\0'))
+                  {
+                    s2[i++] = ch;
+                  } // while
+                  s2[i]   = '\0';
+                  pri(rs232_udp);   // Init. print function
+                  pr(rs232_udp,"MQTT-username: ");
+                  pr(rs232_udp,s2);
+                  i = 0;
+                  while ((i < 16) && ((ch = eep_read8(EEPARB_MQTT_PASSWORD+i)) != '\0'))
+                  {
+                    s2[i++] = ch;
+                  } // while
+                  s2[i++] = '\n';
+                  s2[i]   = '\0';
+                  pr(rs232_udp,"\nMQTT-password: ");
+                  pr(rs232_udp,s2);
+                  pre(rs232_udp);   // End print function
                } // else if
                else rval = ERR_NUM;
                break;

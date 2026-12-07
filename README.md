@@ -16,6 +16,8 @@ The current PCB and firmware have the following features:
   It is also possible to use just one (or two) of the three-phases, depending on the number of heating-elements inside the HLT and/or boil-kettle. The firmware is capable of addressing one, two or three heating-elements per kettle.
 - **Ethernet and USB connection** to PC: USB-connection is used for debugging, main connection between PC-program and the firmware is Ethernet.
 - **Frontpanel LEDs (27 in total)** that show the status of all actuators. They are controlled by a MAX7219 LED Display Driver, located on a separate PCB, the frontpanel PCB.
+- Built-in **Webserver** available to view/control most of these sensors and actuators using a browser.
+- Built-in **MQTT client** available, for further integration into Home-Assistant.
 
 # Block Diagram
 ![BlockDiagram](img/Blokschema_STM8S207.png)<br>
@@ -39,7 +41,7 @@ Integrated Circuits (IC) used:
 - **DS18B20**: an One-Wire 12-bit digital temperature sensor.
 - **DS2482**: an I2C to One-Wire bridge, connects to a microcontroller via the I2C interface and controls a One-Wire device, such as the DS18B20. They have addresses 0x30, 0x32, 0x34 and 0x36 in the brewsystem.
 - **MAX7219**: a LED display-driver IC, capable of addressing 8 7-segment displays or 64 individual LEDs. It has an SPI-interface. The MAX7219 controls the 27 Frontpanel LEDs of the brewing hardware.
-- **Wiz550IO**: an auto configurable Ethernet controller that includes a W5500 (TCP/IP hardwired chip and PHY embedded), a transformer and RJ45 connector.
+- **Wiz550IO**: an auto configurable Ethernet controller that includes a W5500 (TCP/IP hardwired chip and PHY embedded), a transformer and RJ45 connector. Currently: 3 out of 8 sockets are used, one for communication with the PC-program (socket 0, port 8888), one for the webserver (socket 1, port 80) and one for the MQTT broker (socket 3, port 1883)
 
 More hardware and firmware design details: see my website: http://www.vandelogt.nl/uk_hardware.php. Note that the description there is still for the old hardware version, based around an Arduino Nano.
 
@@ -72,16 +74,20 @@ The communication protocol used for both the UART and the Ethernet connection co
 - **A0**: Request all temperatures, response is a comma separated list of all temperatures: LM35_temp, Thlt_i2c, Tmlt_i2c, Tboil_ow, Tcfc_ow, Thlt_ow, Tmlt_ow, Thlt_ow2, Tmlt_ow2. Example: T=23.46,22.27,22.47,22.19,22.34,21.81,22.02,22.19,22.25
 - **A9**: Request all Flowmeter readings, response is a comma separated list of all flows: hlt_mlt, mlt_boil, cfc_out, mlt_return, hlt_dist. The last value is the measured distance in mm from the top of the HLT to the waterlevel in the HLT, it is measured by the ultrasonic sensor
 - **Bx y**: this command controls all heating options for the boil-kettle. No response is returned (write only command). Example: 'B5 33' enables the gasburner and electric heater 1 for 33 %.
-  - The x value is organised per bit: bits 7-5: not used, bit 4: electric heater 3, bit 3: electric heater 2, bit 2: electric heater 1, bit 1: Non-modulating gas-burner, bit 0: modulating gasburner. 
+  - The x value is organised per bit: bits 7-5: not used, bit 4: electric heater 3, bit 3: electric heater 2, bit 2: electric heater 1, bit 1: Non-modulating gas-burner, bit 0: modulating gasburner.
   - The y value is a number between 0 and 100 %, 0 means heating off and 100 means completely on.
 - **D0**: disabled the delayed-start option
 - **D1 y**: enables the delayed-start option and set the countdown timer to y minutes. After a time-out, the HLT electric heaters are set to 100 % for a maximum of 2 hours.
 - **D2**: returns the status of the delayed-start. An example response is delayed-start:[0] 0/0 min. The first number shows the actual status: 0=OFF, 1=Timer running, 2=Heaters ON. The other 2 numbers show the actual timer and the total time for the timer.
 - **E0**: disables the Ethernet controller
 - **E1**: enables the Ethernet controller
-- **E2**: shows status of the Ethernet controller. Example response is:<br/>  ETH mode (E1): 192.168.1.13<br/>  HW_ID:2<br/>  Webserver ON
-- **E3 y**: set the hardware ID to a number between 0 and 255. This hardware ID is used to generate the (last byte of the) MAC address in case of a W5500_Lite Ethernet controller (a Wiz550IO PCB has a built-in MAC address)  
+- **E2**: shows status of the Ethernet controller. Example response is:<br/>  ETH mode (E1): 192.168.1.13<br/>  HW_ID:2<br/>  Webserver ON<br /> MQTT client ON
+- **E3 y**: set the hardware ID to a number between 0 and 255. This hardware ID is used to generate the (last byte of the) MAC address in case of a W5500_Lite Ethernet controller (a Wiz550IO PCB has a built-in MAC address)
 - **E4 y**: enables (y = 1) or disables (y = 0) the webserver. The webserver can be used to show values of the brew-system using a browser
+- **E5 y**: enables (y = 1) or disables (y = 0) the MQTT client. The MQTT client communicates with a MQTT broker such as Mosquitto, which then shares data with Home Assistant. But a tool such as MQTT Explorer gives you lots of info over all data coming from the brew-hardware
+- **E6 username**, sets the username for the MQTT broker logon
+- **E7 password**, sets the password for the MQTT broker logon. Note that the password is unencrypted and stored in eeprom.
+- **E8**, shows both the username and the password for the MQTT broker logon
 - **Hx y**: this command controls all heating options for the HLT. No response is returned (write only command). The x and y values are the same as for the **Bx y** command
 - **L1** and **L0**: enables (L1) or disables (L0) the Alive LED. By sending these commands every seconds, the blinking of this LED indicates that the system is alive
 - **Px y**: this command control the brewing-pumps of the system. There are two brewing pumps, the main-pump (x value bit 0) and the pump in the HLT that circulates water in it (x value bit 1). The y value is 0 (OFF) or 1 (ON). Example: 'P1 0' switches the main-pump off, 'P2 1' switches the HLT pump on, 'P3 1' switches both pumps on
@@ -94,5 +100,23 @@ The communication protocol used for both the UART and the Ethernet connection co
 - **Vx**: enables or disables a solenoid ball-valve. There are a total of 8 valves, numbered from V8 downto V1, every bit in x represents a number, bit 7 equals valve V8 downto bit 0 equals valve V1. To enable Valves V1 and V4 at the same time, the command **V5** is used, **V0** switches off all valves, to enable only valve V8, the command **V128** is used
 - **X0** to **X8**: sound buzzer a number of times. Example: **X3** sounds the buzzer 3 times
 
+# Webserver
+The SMT8S207 has sufficient resources to also enable a webserver. On the webpage you can see temperatures, status of pumps, valves and heating status of both HLT and Boil-kettle. There's also a delayed-start option available to start the brewing system at a specific time.
 
+![webserver](img/webserver.png)<br>
+*Web page from the webserver*
+
+# MQTT client
+The latest firmware also integrates an MQTT client, so that all sensors & actuators can be controlled from within Home Assistant. In order to do that, you need the following:
+- A working Home Assistant app. I configured mine on a TrueNAS system
+- A working Mosquitto app, which is an MQTT broker. Mine runs on the TrueNAS system, parallel to Home Assistant
+- You need a .yaml file for the brewing system, included [here](https://github.com/Emile666/Brew_HW_Stm8s207/blob/main/img/ebrew_mqtt.yaml), that you need to add to Mosquitto. Mosquitto has a configuration.yaml file, on the last line you need to enter: "mqtt: !include ebrew_mqtt.yaml" if there's not already an MQTT entry. Otherwise, you just add the include statement to the mqtt section.
+- The [ebrew_mqtt.yaml](https://github.com/Emile666/Brew_HW_Stm8s207/blob/main/img/ebrew_mqtt.yaml) file should be stored in the same directory as configuration.yaml, with the same rights.
+- If you do this properly, all entities show up in Home Assistant. From here, the complete brewing system can be controlled!
+
+![mqtt1](img/mqtt1.png)<br>
+*Home Assistant Entities View-1*
+
+![mqtt2](img/mqtt2.png)<br>
+*Home Assistant Entities View-2*
 

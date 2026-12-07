@@ -23,6 +23,7 @@
 
 void     ipcpy(uint8_t *dest, uint8_t *src);
 bool     ipequ(uint8_t *str1, uint8_t *str2);
+void     print_socket_details(uint8_t sock);
 
 uint8_t  socket(SOCKET s, uint8_t protocol, uint16_t port, uint8_t flag); // Opens a socket(TCP or UDP or IP_RAW mode)
 uint8_t  socketStatus(SOCKET s);
