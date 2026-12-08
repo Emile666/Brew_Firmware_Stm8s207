@@ -37,7 +37,6 @@ extern uint8_t    crc8;
 
 extern bool       ethernet_WIZ550i;
 extern uint8_t    local_ip[4];         // local IP address received from dhcp_begin()
-extern const char *ebrew_revision;     // ebrew CVS revision number
 extern uint8_t    phases_present;      // bit 0: Phase 1 (always set), bit 1: Phase L2, bit 2: Phase L3
 extern char       mqtt_user[20];       // mqtt username for MQTT broker login
 extern char       mqtt_pass[20];       // mqtt password for MQTT broker login

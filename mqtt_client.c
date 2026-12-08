@@ -2,7 +2,8 @@
   File Name: mqtt_client.c
   Author   : Emile
   ------------------------------------------------------------------
-  Purpose  : This is the header-file for mqtt_client.c.
+  Purpose  : MQTT client implementation for the STM8S207 brewery
+             controller using W5500 Ethernet.
              Original file: PubSubClient.cpp v2.8 Nick O'Leary
   ------------------------------------------------------------------
   This file is free software: you can redistribute it and/or modify
@@ -23,44 +24,38 @@
 #include <stdlib.h>
 #include "mqtt_client.h"
 #include "delay.h" /* needed for millis() */
-#include "misc.h"  /* needed for temp87tos() */
+#include "misc.h"  /* needed for temp87tos() and max4_u8() */
 #include "command_interpreter.h" // needed for process_pwm_signal()
 #include "max7219.h"
 #include "pwm.h"
 
-extern uint8_t  hlt_elec1_pwm;
-extern uint8_t  hlt_elec2_pwm;
-extern uint8_t  hlt_elec3_pwm;
-extern uint8_t  bk_elec1_pwm;
-extern uint8_t  bk_elec2_pwm;
-extern uint8_t  bk_elec3_pwm;
-extern uint8_t  hlt_gas_pwm;          // duty-cycle for gas-burner HLT
-extern uint8_t  bk_gas_pwm;           // duty-cycle for gas-burner Boil-kettle
+// External brewery control & status variables
+extern uint8_t  hlt_elec1_pwm;        // duty-cycle (%) for HLT electric element 1
+extern uint8_t  hlt_elec2_pwm;        // duty-cycle (%) for HLT electric element 2
+extern uint8_t  hlt_elec3_pwm;        // duty-cycle (%) for HLT electric element 3
+extern uint8_t  bk_elec1_pwm;         // duty-cycle (%) for Boil-kettle electric element 1
+extern uint8_t  bk_elec2_pwm;         // duty-cycle (%) for Boil-kettle electric element 2
+extern uint8_t  bk_elec3_pwm;         // duty-cycle (%) for Boil-kettle electric element 3
+extern uint8_t  hlt_gas_pwm;          // duty-cycle (%) for gas-burner HLT
+extern uint8_t  bk_gas_pwm;           // duty-cycle (%) for gas-burner Boil-kettle
 extern bool     delayed_start_enable; // true = delayed start is enabled
-extern uint8_t  delayed_start_std;    // std number, start in INIT state
+extern uint8_t  delayed_start_std;    // state machine number, start in INIT state
 extern uint16_t delayed_start_timer1; // actual counter (in 2-sec ticks -> /30 = min)
 extern uint16_t delayed_start_time;   // total time (in 2-sec ticks -> /30 = min)
 extern uint8_t  phases_present;       // bit 0: Phase 1 (always set), bit 1: Phase L2, bit 2: Phase L3
 
-extern int16_t  thlt_temp_87;       // THLT Temperature in °C * 128
-extern int16_t  tmlt_temp_87;       // TMLT Temperature in °C * 128
-extern int16_t  thlt_ow_87;         // THLT Temperature in °C * 128
-extern int16_t  thlt_ow2_87;        // THLT Temperature from 2nd DS18B20 in °C * 128
-extern int16_t  tmlt_ow_87;         // TMLT Temperature in °C * 128
-extern int16_t  tmlt_ow2_87;        // TMLT Temperature from 2nd DS18B20 in °C * 128
-extern int16_t  tcfc_temp_87;       // TCFC Temperature in °C * 128
-extern int16_t  tboil_temp_87;      // TBOIL Temperature in °C * 128
-extern uint8_t  thlt_err;
-extern uint8_t  thlt_ow_err;
-extern uint8_t  thlt_ow2_err;
-extern uint8_t  tmlt_err;
-extern uint8_t  tmlt_ow_err;
-extern uint8_t  tmlt_ow2_err;
-extern uint8_t  tboil_err;
-extern uint8_t  tcfc_err;
+// External temperature & flow sensor variables
+extern int16_t  thlt_temp_87;  // THLT Temperature in °C * 128
+extern int16_t  tmlt_temp_87;  // TMLT Temperature in °C * 128
+extern int16_t  thlt_ow_87;    // THLT Temperature in °C * 128
+extern int16_t  thlt_ow2_87;   // THLT Temperature from 2nd DS18B20 in °C * 128
+extern int16_t  tmlt_ow_87;    // TMLT Temperature in °C * 128
+extern int16_t  tmlt_ow2_87;   // TMLT Temperature from 2nd DS18B20 in °C * 128
+extern int16_t  tcfc_temp_87;  // TCFC Temperature in °C * 128
+extern int16_t  tboil_temp_87; // TBOIL Temperature in °C * 128
 extern uint16_t lm35_temp;     // LM35 Temperature in E-2 °C
-extern uint32_t flow_hlt_mlt;  // Flow 1
-extern uint32_t flow_mlt_boil; // Flow 2
+extern uint32_t flow_hlt_mlt;  // Flow 1: HLT to MLT flow count
+extern uint32_t flow_mlt_boil; // Flow 2: MLT to Boil-kettle flow count
 extern uint32_t flow_cfc_out;  // Flow 3 Count from flow-sensor at output of CFC
 extern uint32_t flow4;         // Flow 4 Count from HLT-CFC to MLT-top return
 extern uint8_t  max7219dig2;   // Frontpanel LEDs MAX7219 DIG2
@@ -77,23 +72,21 @@ mqtt_callback_t user_callback;
 uint8_t         server_ip[4];
 uint16_t        server_port;
 int8_t          _state = MQTT_DISCONNECTED;
-char            mqtt_user[20]; // mqtt username for MQTT broker login
-char            mqtt_pass[20]; // mqtt password for MQTT broker login
-char            mqtt_name[20]; // mqtt unique name: 'Brew_STM8S207_' + HW_ID
-char            mqtt_brew[20]; // mqtt unique brewery name: 'brewery' + HW_ID
 
 /*------------------------------------------------------------------
-  Purpose  : This function sends entities with their values to the MQTT broker.
+  Purpose  : This function periodically sends one brewery sensor or
+             status entity per call to the MQTT broker (round-robin).
   Variables: -
   Returns  : -
   ------------------------------------------------------------------*/
 void mqtt_publish_task(void)
 {
     static uint8_t step = 0;
-    char val_str[16];
+    char val_str[32];
     uint8_t hp; // HLT percentage
     uint8_t bp; // BK  percentage
-
+    uint8_t vv; // Valves number
+    
     if (!mqtt_connected()) return;
 
     switch (step)
@@ -125,14 +118,12 @@ void mqtt_publish_task(void)
         case 12: sprintf(val_str, "%lu", flow4);
                  mqtt_publish("brewery/flows/f4",       val_str, false); break;
         case 13: 
-            hp = max_u8(max_u8(hlt_elec1_pwm, hlt_elec2_pwm),
-                        max_u8(hlt_elec3_pwm, hlt_gas_pwm));
+            hp = max4_u8(hlt_elec1_pwm, hlt_elec2_pwm, hlt_elec3_pwm, hlt_gas_pwm);
             sprintf(val_str, "%u", hp);
             mqtt_publish("brewery/hlt/pwr/state", val_str, true);
             break;
         case 14: 
-            bp = max_u8(max_u8(bk_elec1_pwm, bk_elec2_pwm),
-                        max_u8(bk_elec3_pwm, bk_gas_pwm));
+            bp = max4_u8(bk_elec1_pwm, bk_elec2_pwm, bk_elec3_pwm, bk_gas_pwm);
             sprintf(val_str, "%u", bp);
             mqtt_publish("brewery/bk/pwr/state", val_str, true);
             break;
@@ -159,16 +150,32 @@ void mqtt_publish_task(void)
                     (phases_present & 0x04) ? " + L3" : "");
             mqtt_publish("brewery/info/phases", val_str, false);
             break;
+        case 20: mqtt_publish("brewery/hlt/g/state",    HLT_230Vb         ? "ON" : "OFF", true); break;
+        case 21: mqtt_publish("brewery/hlt/e1/state",   hlt_elec1_pwm > 0 ? "ON" : "OFF", true); break;
+        case 22: mqtt_publish("brewery/hlt/e2/state",   hlt_elec2_pwm > 0 ? "ON" : "OFF", true); break;
+        case 23: mqtt_publish("brewery/hlt/e3/state",   hlt_elec3_pwm > 0 ? "ON" : "OFF", true); break;
+        case 24: mqtt_publish("brewery/bk/g/state",     BOIL_230Vb        ? "ON" : "OFF", true); break;
+        case 25: mqtt_publish("brewery/bk/e1/state",    bk_elec1_pwm > 0  ? "ON" : "OFF", true); break;
+        case 26: mqtt_publish("brewery/bk/e2/state",    bk_elec2_pwm > 0  ? "ON" : "OFF", true); break;
+        case 27: mqtt_publish("brewery/bk/e3/state",    bk_elec3_pwm > 0  ? "ON" : "OFF", true); break;
+        case 28: mqtt_publish("brewery/pumps/p1/state", PUMP_230Vb        ? "ON" : "OFF", true); break;
+        case 29: mqtt_publish("brewery/pumps/p2/state", PUMP2_230Vb       ? "ON" : "OFF", true); break;
+        case 30: case 31: case 32: case 33: case 34: case 35: case 36: case 37:
+            vv = (uint8_t)(step - 29); // v = 1..8
+            sprintf(val_str, "brewery/valves/v%u/state", vv);
+            mqtt_publish(val_str, (PB_ODR & (1U << (vv - 1))) ? "ON" : "OFF", true);
+            break;
     } // switch
-    if (++step > 19) step = 0;
+    if (++step > 37) step = 0;
 } // mqtt_publish_task()
 
 /*------------------------------------------------------------------
   Purpose  : Callback function called when an MQTT message arrives
-             from Home Assistant.
+             from Home Assistant. Parses topics and controls pumps,
+             valves, heaters, and delayed start.
   Variables: topic   : null-terminated topic string
              payload : byte array with message (NOT null-terminated!)
-             length  : length of payload
+             length  : length of payload in bytes
   Returns  : -
   ------------------------------------------------------------------*/
 void mqtt_callback(char *topic, uint8_t *payload, uint16_t length)
@@ -180,9 +187,10 @@ void mqtt_callback(char *topic, uint8_t *payload, uint16_t length)
     if (length >= sizeof(cmd_buf)) length = sizeof(cmd_buf) - 1;
     memcpy(cmd_buf, payload, length);
     cmd_buf[length] = '\0';
-    turn_on = (strcmp(cmd_buf, "ON") == 0);
-    // 1. Direct e-brew commando ("brewery/cmd")
-    if (strncmp(topic, "brewery/pumps/p", 15) == 0)
+    turn_on = !strcmp(cmd_buf, "ON");
+    
+    // 1. Pumps ("brewery/pumps/p1/set" .. "p2/set")
+    if (!strncmp(topic, "brewery/pumps/p", 15) && !strcmp(&topic[16], "/set"))
     {
         uint8_t p_nr = (uint8_t)(topic[15] - '0');
         if (p_nr == 1)
@@ -198,8 +206,8 @@ void mqtt_callback(char *topic, uint8_t *payload, uint16_t length)
             mqtt_publish("brewery/pumps/p2/state", turn_on ? "ON" : "OFF", true);
         } // if
     } // if
-    // 3. Magneetkleppen ("brewery/valves/v1/set" .. "v8/set")
-    else if (strncmp(topic, "brewery/valves/v", 16) == 0)
+    // 2. Solenoid valves ("brewery/valves/v1/set" .. "v8/set")
+    else if (!strncmp(topic, "brewery/valves/v", 16) && !strcmp(&topic[17], "/set"))
     {
         uint8_t v_nr = (uint8_t)(topic[16] - '0');
         if (v_nr >= 1 && v_nr <= 8)
@@ -212,102 +220,110 @@ void mqtt_callback(char *topic, uint8_t *payload, uint16_t length)
             mqtt_publish(st_topic, turn_on ? "ON" : "OFF", true);
         } // if
     } // if
-    // 4. HLT Verwarming ("brewery/hlt/g/set", "e1/set", "e2/set", "e3/set")
-    else if (strncmp(topic, "brewery/hlt/", 12) == 0)
+    // 3. HLT Heating ("brewery/hlt/pwr/set", "g/set", "e1/set", "e2/set", "e3/set")
+    else if (!strncmp(topic, "brewery/hlt/", 12))
     {
         uint8_t h_mask = (HLT_230Vb ? 1 : 0) | (hlt_elec1_pwm > 0 ? 4 : 0) |
                          (hlt_elec2_pwm > 0 ? 8 : 0) | (hlt_elec3_pwm > 0 ? 16 : 0);
         
-        pwr = max_u8(max_u8(hlt_elec1_pwm, hlt_elec2_pwm),
-                     max_u8(hlt_elec3_pwm, hlt_gas_pwm));
-        if (strncmp(&topic[12], "pwr/set", 7) == 0)
+        if (!strcmp(&topic[12], "pwr/set"))
         {
-            char st_str[6];
-            pwr = (uint8_t)atoi(cmd_buf);
-            if (pwr > 100) pwr = 100;
+            if (cmd_buf[0] >= '0' && cmd_buf[0] <= '9')
+            {
+                char st_str[6];
+                pwr = (uint8_t)atoi(cmd_buf);
+                if (pwr > 100) pwr = 100;
 
-            // Pas het nieuwe percentage direct toe op de actieve HLT-elementen
-            process_pwm_signal(PWM_HLT, pwr, h_mask);
+                // Apply new power percentage directly to active HLT elements
+                process_pwm_signal(PWM_HLT, pwr, h_mask);
 
-            // Bevestig de nieuwe waarde terug aan Home Assistant
-            sprintf(st_str, "%u", pwr);
-            mqtt_publish("brewery/hlt/pwr/state", st_str, true);
+                // Confirm updated power value back to Home Assistant
+                sprintf(st_str, "%u", pwr);
+                mqtt_publish("brewery/hlt/pwr/state", st_str, true);
+            } // if
         } // if
         else
-        {
+        { // "g/set", "e1/set", "e2/set", "e3/set"
           uint8_t bit = 0;
           const char *st_topic = NULL;
 
-          if      (strncmp(&topic[12], "g/set",  5) == 0) { bit = 1;  st_topic = "brewery/hlt/g/state";  }
-          else if (strncmp(&topic[12], "e1/set", 6) == 0) { bit = 4;  st_topic = "brewery/hlt/e1/state"; }
-          else if (strncmp(&topic[12], "e2/set", 6) == 0) { bit = 8;  st_topic = "brewery/hlt/e2/state"; }
-          else if (strncmp(&topic[12], "e3/set", 6) == 0) { bit = 16; st_topic = "brewery/hlt/e3/state"; }
+          if      (!strcmp(&topic[12], "g/set"))  { bit = 1;  st_topic = "brewery/hlt/g/state";  }
+          else if (!strcmp(&topic[12], "e1/set")) { bit = 4;  st_topic = "brewery/hlt/e1/state"; }
+          else if (!strcmp(&topic[12], "e2/set")) { bit = 8;  st_topic = "brewery/hlt/e2/state"; }
+          else if (!strcmp(&topic[12], "e3/set")) { bit = 16; st_topic = "brewery/hlt/e3/state"; }
 
           if (bit > 0)
           {
               if (turn_on) h_mask |= bit; else h_mask &= ~bit;
-              // Gebruik huidig max percentage (of bijv. 100% als hij nog op 0 stond)
-              uint8_t pwr = hlt_elec1_pwm ? hlt_elec1_pwm : (hlt_elec2_pwm ? hlt_elec2_pwm : (hlt_elec3_pwm ? hlt_elec3_pwm : (hlt_gas_pwm ? hlt_gas_pwm : 100)));
-              process_pwm_signal(PWM_HLT, turn_on ? pwr : (h_mask ? pwr : 0), h_mask);
+              // Use current max percentage (or 100% if all elements were at 0)
+              pwr = max4_u8(hlt_elec1_pwm, hlt_elec2_pwm, hlt_elec3_pwm, hlt_gas_pwm);
+              if (pwr == 0) pwr = 100;
+              process_pwm_signal(PWM_HLT, (turn_on || h_mask) ? pwr : 0, h_mask);
               mqtt_publish(st_topic, turn_on ? "ON" : "OFF", true);
           } // if
         } // else
     } // else if
-    // 5. Boil Kettle Verwarming ("brewery/bk/g/set", "e1/set", "e2/set", "e3/set")
-    else if (strncmp(topic, "brewery/bk/", 11) == 0)
+    // 4. Boil Kettle Heating ("brewery/bk/pwr/set", "g/set", "e1/set", "e2/set", "e3/set")
+    else if (!strncmp(topic, "brewery/bk/", 11))
     {
         uint8_t b_mask = (BOIL_230Vb ? 1 : 0) | (bk_elec1_pwm > 0 ? 4 : 0) |
                          (bk_elec2_pwm > 0 ? 8 : 0) | (bk_elec3_pwm > 0 ? 16 : 0);
 
-        pwr = max_u8(max_u8(bk_elec1_pwm, bk_elec2_pwm),
-                     max_u8(bk_elec3_pwm, bk_gas_pwm));
-        if (strncmp(&topic[11], "pwr/set", 7) == 0)
+        if (!strcmp(&topic[11], "pwr/set"))
         {
-            char st_str[6];
-            pwr = (uint8_t)atoi(cmd_buf);
-            if (pwr > 100) pwr = 100;
+            if (cmd_buf[0] >= '0' && cmd_buf[0] <= '9')
+            {
+                char st_str[6];
+                pwr = (uint8_t)atoi(cmd_buf);
+                if (pwr > 100) pwr = 100;
 
-            // Pas het nieuwe percentage direct toe op de actieve BK-elementen
-            process_pwm_signal(PWM_BK, pwr, b_mask);
+                // Apply new power percentage directly to active BK elements
+                process_pwm_signal(PWM_BK, pwr, b_mask);
 
-            // Bevestig de nieuwe waarde terug aan Home Assistant
-            sprintf(st_str, "%u", pwr);
-            mqtt_publish("brewery/bk/pwr/state", st_str, true);
+                // Confirm updated power value back to Home Assistant
+                sprintf(st_str, "%u", pwr);
+                mqtt_publish("brewery/bk/pwr/state", st_str, true);
+            } // if
         } // if
         else
         {
           uint8_t bit = 0;
           const char *st_topic = NULL;
 
-          if      (strncmp(&topic[11], "g/set",  5) == 0) { bit = 1;  st_topic = "brewery/bk/g/state";  }
-          else if (strncmp(&topic[11], "e1/set", 6) == 0) { bit = 4;  st_topic = "brewery/bk/e1/state"; }
-          else if (strncmp(&topic[11], "e2/set", 6) == 0) { bit = 8;  st_topic = "brewery/bk/e2/state"; }
-          else if (strncmp(&topic[11], "e3/set", 6) == 0) { bit = 16; st_topic = "brewery/bk/e3/state"; }
+          if      (!strcmp(&topic[11], "g/set"))  { bit = 1;  st_topic = "brewery/bk/g/state";  }
+          else if (!strcmp(&topic[11], "e1/set")) { bit = 4;  st_topic = "brewery/bk/e1/state"; }
+          else if (!strcmp(&topic[11], "e2/set")) { bit = 8;  st_topic = "brewery/bk/e2/state"; }
+          else if (!strcmp(&topic[11], "e3/set")) { bit = 16; st_topic = "brewery/bk/e3/state"; }
 
           if (bit > 0)
           {
               if (turn_on) b_mask |= bit; else b_mask &= ~bit;
-              uint8_t pwr = bk_elec1_pwm ? bk_elec1_pwm : (bk_elec2_pwm ? bk_elec2_pwm : (bk_elec3_pwm ? bk_elec3_pwm : (bk_gas_pwm ? bk_gas_pwm : 100)));
-              process_pwm_signal(PWM_BK, turn_on ? pwr : (b_mask ? pwr : 0), b_mask);
+              // Use current max percentage (or 100% if all elements were at 0)
+                pwr = max4_u8(bk_elec1_pwm, bk_elec2_pwm, bk_elec3_pwm, bk_gas_pwm);
+                if (pwr == 0) pwr = 100;
+                process_pwm_signal(PWM_BK, (turn_on || b_mask) ? pwr : 0, b_mask);
               mqtt_publish(st_topic, turn_on ? "ON" : "OFF", true);
           } // if
         } // else
     } // else if
-    // 6. Delayed Start ("brewery/delay/time/set" en "brewery/delay/enable/set")
-    else if (strncmp(topic, "brewery/delay/", 14) == 0)
+    // 5. Delayed Start ("brewery/delay/time/set" en "brewery/delay/enable/set")
+    else if (!strncmp(topic, "brewery/delay/", 14))
     {
-        if (strncmp(&topic[14], "time/set", 8) == 0)
+        if (!strcmp(&topic[14], "time/set"))
         {
-            char st_str[8];
-            uint16_t mins = (uint16_t)atoi(cmd_buf);
-            if (mins < 1) mins = 1;
-            if (mins > 1440) mins = 1440;
+            if (cmd_buf[0] >= '0' && cmd_buf[0] <= '9')
+            {
+                char st_str[8];
+                uint16_t mins = (uint16_t)atoi(cmd_buf);
+                if (mins < 1) mins = 1;
+                if (mins > 1440) mins = 1440;
 
-            delayed_start_time = mins * 30;
-            sprintf(st_str, "%u", mins);
-            mqtt_publish("brewery/delay/time/state", st_str, true);
+                delayed_start_time = mins * 30;
+                sprintf(st_str, "%u", mins);
+                mqtt_publish("brewery/delay/time/state", st_str, true);
+            } // if
         } // if
-        else if (strncmp(&topic[14], "enable/set", 10) == 0)
+        else if (!strcmp(&topic[14], "enable/set"))
         {
             if (turn_on && delayed_start_time > 0)
             {
@@ -324,10 +340,10 @@ void mqtt_callback(char *topic, uint8_t *payload, uint16_t length)
 } // mqtt_callback()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : Establishes a TCP connection
-  Variables: ip: the ip-address of the MQTT broker
-             port: the port to connect to  
-  Returns  : false: error, true: ok!
+  Purpose  : Establishes a TCP connection to the MQTT broker via W5500.
+  Variables: ip   : the IP-address of the MQTT broker (4 bytes)
+             port : the TCP port to connect to
+  Returns  : false: error/timeout, true: connection established
   ---------------------------------------------------------------------------*/
 bool eth_mqtt_connect(uint8_t* ip, uint16_t port)
 {
@@ -366,7 +382,7 @@ bool eth_mqtt_connect(uint8_t* ip, uint16_t port)
 } // eth_mqtt_connect()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : Shows if a connection is made
+  Purpose  : Checks if the underlying TCP socket connection is active.
   Variables: -
   Returns  : false: not connected, true: connected!
   ---------------------------------------------------------------------------*/
@@ -377,7 +393,7 @@ bool eth_mqtt_connected(void)
 } // eth_mqtt_connected()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : closes a connection
+  Purpose  : Gracefully disconnects and closes the W5500 TCP socket.
   Variables: -
   Returns  : -
   ---------------------------------------------------------------------------*/
@@ -393,10 +409,10 @@ void eth_mqtt_stop(void)
 } // eth_mqtt_stop()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : write data to the MQTT broker
-  Variables: buf: the buffer that contains the data to write
-             len: the number of bytes to write
-  Returns  : -
+  Purpose  : Writes raw data bytes to the MQTT broker over TCP.
+  Variables: buf : pointer to the buffer containing the data to write
+             len : number of bytes to write
+  Returns  : Number of bytes actually sent
   ---------------------------------------------------------------------------*/
 uint16_t eth_mqtt_write(const uint8_t* buf, uint16_t len) 
 {
@@ -404,9 +420,9 @@ uint16_t eth_mqtt_write(const uint8_t* buf, uint16_t len)
 } // eth_mqtt_write()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : checks if data is available from the MQTT broker
+  Purpose  : Checks how many unread bytes are available from the MQTT broker.
   Variables: -
-  Returns  : true: data is available, false: no data available
+  Returns  : Number of available bytes (0 if none)
   ---------------------------------------------------------------------------*/
 uint16_t eth_mqtt_available(void) 
 {
@@ -415,9 +431,9 @@ uint16_t eth_mqtt_available(void)
 } // eth_mqtt_available()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : reads 1 byte from the MQTT broke
+  Purpose  : Reads 1 byte from the MQTT broker socket.
   Variables: -
-  Returns  : -
+  Returns  : The byte read (0..255), or -1 if no byte could be read
   ---------------------------------------------------------------------------*/
 int16_t eth_mqtt_read(void) 
 {
@@ -430,11 +446,12 @@ int16_t eth_mqtt_read(void)
 } // eth_mqtt_read()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : write data into a string with the number of bytes (MSB, LSB) 
-             preceding the data
-  Variables: buf: the buffer that contains the data to write
-             len: the number of bytes to write
-  Returns  : The number of bytes written including the 2 bytes for string len
+  Purpose  : Writes a UTF-8 string into the packet buffer prefixed with its
+             2-byte length (MSB, LSB) according to MQTT specification.
+  Variables: string : null-terminated string to write
+             buf    : target packet buffer
+             pos    : starting index in buf
+  Returns  : Updated buffer index after writing length + string
   ---------------------------------------------------------------------------*/
 uint16_t write_string(const char* string, uint8_t* buf, uint16_t pos) 
 {
@@ -453,11 +470,12 @@ uint16_t write_string(const char* string, uint8_t* buf, uint16_t pos)
 } // write_string()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : This function builds a MQTT protocol header
-  Variables: header:
-             buf: the buffer that contains the data to write
-             length: the number of bytes to write
-  Returns  : The number of bytes written
+  Purpose  : Builds an MQTT fixed header (control packet type + variable
+             remaining length encoding) right before the payload in buf.
+  Variables: header : MQTT control packet type and flags
+             buf    : packet buffer (payload starts at MQTT_MAX_HEADER_SIZE)
+             length : length of the variable header + payload in bytes
+  Returns  : Total length of the generated header in bytes (2..5)
   ---------------------------------------------------------------------------*/
 uint8_t build_header(uint8_t header, uint8_t* buf, uint16_t length) 
 {
@@ -480,7 +498,7 @@ uint8_t build_header(uint8_t header, uint8_t* buf, uint16_t length)
     } 
     while (len > 0);
 
-    buf[4-llen] = header;
+    buf[MQTT_MAX_HEADER_SIZE-1-llen] = header;
     for (uint8_t i = 0; i < llen; i++) 
     {
         buf[MQTT_MAX_HEADER_SIZE - llen + i] = lenBuf[i];
@@ -489,11 +507,12 @@ uint8_t build_header(uint8_t header, uint8_t* buf, uint16_t length)
 } // build_header()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : This function writes a MQTT packet with the header included
-  Variables: header:
-             buf: the buffer that contains the data to write
-             length: the number of bytes to write
-  Returns  : The number of bytes written
+  Purpose  : Prepends the MQTT header to the payload in buf and transmits the
+             complete MQTT packet over TCP.
+  Variables: header : MQTT control packet type and flags
+             buf    : packet buffer
+             length : length of variable header + payload in bytes
+  Returns  : true if the entire packet was sent successfully, false otherwise
   ---------------------------------------------------------------------------*/
 bool write_packet(uint8_t header, uint8_t* buf, uint16_t length) 
 {
@@ -506,9 +525,9 @@ bool write_packet(uint8_t header, uint8_t* buf, uint16_t length)
 } // write_packet()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : This function reads a byte from the MQTT broker into *result
-  Variables: *result: the byte read is stored here
-  Returns  : false: nothing read, true: bytes was successfully read
+  Purpose  : Blocking read of a single byte from the MQTT broker with timeout
+  Variables: result: pointer where the read byte will be stored
+  Returns  : true if a byte was read before timeout, false otherwise
   ---------------------------------------------------------------------------*/
 bool read_byte(uint8_t* result)
 {
@@ -528,23 +547,19 @@ bool read_byte(uint8_t* result)
 } // read_byte()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : This function reads a MQTT packet with the header included
-  Variables: header:
-             buf: the buffer that contains the data to write
-             lengthLength: ?
-  Returns  : The number of bytes written
+  Purpose  : Reads an incoming MQTT packet from the socket into global buffer[]
+  Variables: lengthLength: pointer to store the byte-count of the encoded
+                           Remaining Length field (1..4 bytes)
+  Returns  : Total packet length in bytes, or 0 on error/oversized packet
   ---------------------------------------------------------------------------*/
-uint32_t read_packet(uint8_t* lengthLength) 
+uint32_t read_packet(uint8_t* lengthLength)
 {
     uint16_t len = 0;
     if (!read_byte(&buffer[len++])) return 0;
 
-    bool isPublish = (buffer[0] & 0xF0) == MQTTPUBLISH;
     uint32_t multiplier = 1;
     uint32_t length = 0;
     uint8_t  digit = 0;
-    uint16_t skip = 0;
-    uint8_t  start = 0;
 
     do 
     {
@@ -563,19 +578,7 @@ uint32_t read_packet(uint8_t* lengthLength)
 
     *lengthLength = len - 1;
 
-    if (isPublish) 
-    {   // Read in topic length to calculate bytes to skip over for Stream writing
-        if (!read_byte(&buffer[len++])) return 0;
-        if (!read_byte(&buffer[len++])) return 0;
-        skip = (buffer[*lengthLength + 1] << 8) + buffer[*lengthLength + 2];
-        start = 2;
-        if (buffer[0] & MQTTQOS1) 
-        {   // skip message id
-            skip += 2;
-        } // if
-    } // if
-
-    for (uint32_t i = start; i < length; i++) 
+    for (uint32_t i = 0; i < length; i++) 
     {
         if (!read_byte(&digit)) return 0;
         if (len < MQTT_MAX_PACKET_SIZE) 
@@ -589,17 +592,16 @@ uint32_t read_packet(uint8_t* lengthLength)
     {
         len = 0; // Packet too large for buffer, ignored
     } // if
-
     return len;
 } // read_packet()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : This function inits the MQTT protocol
-  Variables: sock: the W5500 socket register to use for the MQTT protocol
-             broker_ip: the IP address of the MQTT broker
-             port: the outgoing local port
-             callback: the callback function
-  Returns  : The number of bytes written
+  Purpose  : Initializes the MQTT client parameters
+  Variables: sock: W5500 hardware socket number to use (0..7)
+             broker_ip: pointer to 4-byte IP address of the MQTT broker
+             port: TCP port of the MQTT broker (usually 1883)
+             callback: function pointer for handling incoming PUBLISH messages
+  Returns  : -
   ---------------------------------------------------------------------------*/
 void mqtt_init(SOCKET sock, const uint8_t* broker_ip, uint16_t port, mqtt_callback_t callback) 
 {
@@ -611,21 +613,51 @@ void mqtt_init(SOCKET sock, const uint8_t* broker_ip, uint16_t port, mqtt_callba
 } // mqtt_init()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : This function eastblished a TCP connection for the MQTT protocol
-  Variables: client_id:
-             user:
-             pass:
-             will_topic: 
-             will_qos:
-             will_retain:
-             will_messages:
-  Returns  : false: no connection, true: connection established
+  Purpose  : Establishes a TCP + MQTT 3.1.1 session with the MQTT broker
+  Variables: client_id: unique client identifier string
+             user: MQTT username (NULL if not used)
+             pass: MQTT password (NULL if not used)
+             will_topic: Last Will & Testament topic (NULL if not used)
+             will_qos: Last Will QoS level (0, 1, or 2)
+             will_retain: true if Last Will message should be retained
+             will_messages: Last Will payload string
+  Returns  : false: connection failed, true: connected to MQTT broker
   ---------------------------------------------------------------------------*/
 bool mqtt_connect(const char* client_id, const char* user, const char* pass,
                   const char* will_topic, uint8_t will_qos, bool will_retain, const char* will_message) 
 {
     if (!mqtt_connected()) 
     {
+        if (client_id == NULL)
+        {
+            _state = MQTT_CONNECT_BAD_CLIENT_ID;
+            return false;
+        } // if
+
+        // Calculate total required packet length before writing to buffer[]
+        // Fixed header (max 5) + Variable header (10) + 2-byte length prefix per string
+        uint16_t total_len = MQTT_MAX_HEADER_SIZE + 10 + 2 + (uint16_t)strlen(client_id);
+        const char* w_msg = (will_message != NULL) ? will_message : "";
+
+        if (will_topic != NULL)
+        {
+            total_len += 2 + (uint16_t)strlen(will_topic) + 2 + (uint16_t)strlen(w_msg);
+        } // if
+        if (user != NULL)
+        {
+            total_len += 2 + (uint16_t)strlen(user);
+            if (pass != NULL)
+            {
+                total_len += 2 + (uint16_t)strlen(pass);
+            } // if
+        } // if
+
+        if (total_len > MQTT_MAX_PACKET_SIZE)
+        {
+            _state = MQTT_CONNECT_FAILED;
+            return false; // CONNECT packet doesn't fit in buffer!
+        } // if
+
         if (eth_mqtt_connect(server_ip, server_port)) 
         {
             nextMsgId = 1;
@@ -664,7 +696,7 @@ bool mqtt_connect(const char* client_id, const char* user, const char* pass,
             if (will_topic != NULL) 
             {
                 length = write_string(will_topic, buffer, length);
-                length = write_string(will_message, buffer, length);
+                length = write_string(w_msg, buffer, length);
             } // if
             if (user != NULL) 
             {
@@ -719,7 +751,7 @@ bool mqtt_connect(const char* client_id, const char* user, const char* pass,
 } // mqtt_connect()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : This function disconnects from the MQTT broker
+  Purpose  : Sends an MQTT DISCONNECT packet and closes the TCP connection
   Variables: -
   Returns  : -
   ---------------------------------------------------------------------------*/
@@ -735,10 +767,10 @@ void mqtt_disconnect(void)
 } // mqtt_disconnect()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : This function publishes mqtt entities to the MQTT broker
+  Purpose  : Publishes a null-terminated string payload to an MQTT topic
   Variables: topic: the topic string, such as 'flows/f4'
-             payload: the buffer that contains the data to write, e.g. "ON"
-             retained: true: static topic, false: updated all the time
+             payload: null-terminated payload string, e.g. "ON"
+             retained: true = broker retains last message, false = volatile
   Returns  : false: publish error, true: success
   ---------------------------------------------------------------------------*/
 bool mqtt_publish(const char* topic, const char* payload, bool retained) 
@@ -747,12 +779,12 @@ bool mqtt_publish(const char* topic, const char* payload, bool retained)
 } // mqtt_publish()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : This function publishes mqtt entities to the MQTT broker
-  Variables: topic:
-             payload: the buffer that contains the data to write
-             plength: the number of bytes to publish
-             retained: the number of bytes to write
-  Returns  : false: publish error, true: success
+  Purpose  : Publishes a raw byte array payload to an MQTT topic (QoS 0)
+  Variables: topic:  null-terminated topic string
+             payload: pointer to the byte buffer containing the data
+             plength: number of payload bytes to publish
+             retained: true = broker retains last message, false = volatile
+  Returns  : false: publish error or buffer overflow, true: success
   ---------------------------------------------------------------------------*/
 bool mqtt_publish_bytes(const char* topic, const uint8_t* payload, uint16_t plength, bool retained) 
 {
@@ -781,9 +813,9 @@ bool mqtt_publish_bytes(const char* topic, const uint8_t* payload, uint16_t plen
 } // mqtt_publish_bytes()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : 
-  Variables: topic:
-  Returns  : false, true
+  Purpose  : Subscribes to an MQTT topic (with QoS 0)
+  Variables: topic: null-terminated topic filter string (wildcards +/# allowed)
+  Returns  : false: not connected or topic too long, true: SUBSCRIBE sent
   ---------------------------------------------------------------------------*/
 bool mqtt_subscribe(const char* topic) 
 {
@@ -808,9 +840,9 @@ bool mqtt_subscribe(const char* topic)
 } // mqtt_subscribe()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : 
-  Variables: topic:
-  Returns  : false, true
+  Purpose  : Unsubscribes from an MQTT topic
+  Variables: topic: null-terminated topic filter string
+  Returns  : false: not connected or topic too long, true: UNSUBSCRIBE sent
   ---------------------------------------------------------------------------*/
 bool mqtt_unsubscribe(const char* topic) 
 {
@@ -834,18 +866,20 @@ bool mqtt_unsubscribe(const char* topic)
 } // mqtt_unsubscribe()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : This is the main MQTT loop
+  Purpose  : Main MQTT housekeeping loop; handles Keep-Alive pings and
+             dispatches incoming PUBLISH packets to user_callback
   Variables: -
-  Returns  : false: not connected, true: still connected
+  Returns  : false: connection lost/timeout, true: still connected
   ---------------------------------------------------------------------------*/
 bool mqtt_loop(void) 
 {
     if (mqtt_connected()) 
     {
         uint32_t t = millis();
-
+        uint8_t  tx_buf[4]; // Dedicated small TX buffer for PINGREQ / PUBACK
+        
         // Check if it is time for a Keep-Alive ping
-        if ((t - lastInActivity > (uint32_t)MQTT_KEEPALIVE * 1000UL) ||
+        if ((t - lastInActivity  > (uint32_t)MQTT_KEEPALIVE * 1000UL) ||
             (t - lastOutActivity > (uint32_t)MQTT_KEEPALIVE * 1000UL)) 
         {
             if (pingOutstanding) 
@@ -856,11 +890,11 @@ bool mqtt_loop(void)
             } // if
             else
             {
-                buffer[0] = MQTTPINGREQ;
-                buffer[1] = 0;
-                eth_mqtt_write(buffer, 2);
+                tx_buf[0] = MQTTPINGREQ;
+                tx_buf[1] = 0;
+                eth_mqtt_write(tx_buf, 2);
                 lastOutActivity = t;
-                lastInActivity = t;
+                lastInActivity  = t;
                 pingOutstanding = true;
             } // else
         } // if
@@ -880,31 +914,39 @@ bool mqtt_loop(void)
 
                 if (type == MQTTPUBLISH) 
                 {
-                    if (user_callback != NULL) 
+                    if ((user_callback != NULL) && (len >= (uint16_t)(llen + 3))) 
                     {
                         uint16_t tl = (buffer[llen + 1] << 8) + buffer[llen + 2];
-                        memmove(buffer + llen + 2, buffer + llen + 3, tl); /* move topic inside buffer 1 byte to front */
-                        buffer[llen + 2 + tl] = 0; /* end the topic as a 'C' string with \x00 */
-                        char* topic = (char*)(buffer + llen + 2);
-                        // msgId only present for QOS>0
-                        if ((buffer[0] & 0x06) == MQTTQOS1) 
+                        
+                        // Validate that topic fits within received packet
+                        if ((uint16_t)(llen + 3 + tl) <= len)
                         {
-                            msgId = (buffer[llen + 3 + tl] << 8) + buffer[llen + 4 + tl];
-                            payload = buffer + llen + 5 + tl;
-                            user_callback(topic, payload, len - llen - 5 - tl);
+                            memmove(buffer + llen + 2, buffer + llen + 3, tl); /* move topic inside buffer 1 byte to front */
+                            buffer[llen + 2 + tl] = 0; /* end the topic as a 'C' string with \x00 */
+                            char* topic = (char*)(buffer + llen + 2);
+                            // msgId only present for QoS1
+                            if ((buffer[0] & 0x06) == MQTTQOS1) 
+                            {
+                                if ((uint16_t)(llen + 5 + tl) <= len)
+                                {
+                                    msgId = (buffer[llen + 3 + tl] << 8) + buffer[llen + 4 + tl];
+                                    payload = buffer + llen + 5 + tl;
+                                    user_callback(topic, payload, len - llen - 5 - tl);
 
-                            buffer[0] = MQTTPUBACK;
-                            buffer[1] = 2;
-                            buffer[2] = (uint8_t)(msgId >> 8);
-                            buffer[3] = (uint8_t)(msgId & 0xFF);
-                            eth_mqtt_write(buffer, 4);
-                            lastOutActivity = t;
+                                    tx_buf[0] = MQTTPUBACK;
+                                    tx_buf[1] = 2;
+                                    tx_buf[2] = (uint8_t)(msgId >> 8);
+                                    tx_buf[3] = (uint8_t)(msgId & 0xFF);
+                                    eth_mqtt_write(tx_buf, 4);
+                                    lastOutActivity = t;
+                                } // if
+                            } // if
+                            else
+                            {
+                                payload = buffer + llen + 3 + tl;
+                                user_callback(topic, payload, len - llen - 3 - tl);
+                            } // else
                         } // if
-                        else
-                        {
-                            payload = buffer + llen + 3 + tl;
-                            user_callback(topic, payload, len - llen - 3 - tl);
-                        } // else
                     } // if
                 } 
                 else if (type == MQTTPINGRESP) 
@@ -923,11 +965,11 @@ bool mqtt_loop(void)
 } // mqtt_loop()
 
 /*-----------------------------------------------------------------------------
-  Purpose  : This function checks if the MQTT connection is still alive
+  Purpose  : Checks if both the TCP socket and MQTT session are connected
   Variables: -
-  Returns  : false: not connected, true: still connected
+  Returns  : false: disconnected, true: connected
   ---------------------------------------------------------------------------*/
-bool mqtt_connected(void) 
+bool mqtt_connected(void)
 {
     bool rc = eth_mqtt_connected();
     if (!rc && _state == MQTT_CONNECTED) 

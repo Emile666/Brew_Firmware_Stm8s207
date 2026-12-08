@@ -28,14 +28,14 @@
 // Adjust if needed (128 bytes is sufficient for normal topics/payloads and saves RAM)
 #define MQTT_MAX_PACKET_SIZE (256)
 #define MQTT_KEEPALIVE       (15)   /* seconds */
-#define MQTT_SOCKET_TIMEOUT  (5)    /* seconds */
+#define MQTT_SOCKET_TIMEOUT  (1)    /* seconds */
 #define MQTT_MAX_HEADER_SIZE (5)    /* Maximum size of fixed header and variable length size header */
 #define MQTT_SOCKET          (3)    /* Use free W5500 socket 3 (0..2 zijn voor UDP/Webserver/DHCP) */
 
-// MQTT Protocol constant
+// MQTT Protocol version constant
 #define MQTT_VERSION         (4)    /* MQTT 3.1.1 */
 
-// Connection Status
+// Connection Status codes
 #define MQTT_CONNECTION_TIMEOUT     -4
 #define MQTT_CONNECTION_LOST        -3
 #define MQTT_CONNECT_FAILED         -2
@@ -47,6 +47,7 @@
 #define MQTT_CONNECT_BAD_CREDENTIALS 4
 #define MQTT_CONNECT_UNAUTHORIZED    5
 
+// MQTT Control Packet types (bits 7..4 of fixed header)
 #define MQTTCONNECT     (1 << 4)  /* Client request to connect to Server */
 #define MQTTCONNACK     (2 << 4)  /* Connect Acknowledgment */
 #define MQTTPUBLISH     (3 << 4)  /* Publish message */
@@ -63,16 +64,19 @@
 #define MQTTDISCONNECT  (14 << 4) /* Client is Disconnecting */
 #define MQTTReserved    (15 << 4) /* Reserved */
 
+// MQTT Quality of Service (QoS) flags
 #define MQTTQOS0        (0 << 1)
 #define MQTTQOS1        (1 << 1)
 #define MQTTQOS2        (2 << 1)
 
-// Callback function-type for incoming messages
+// Callback function-type for incoming MQTT messages
 typedef void (*mqtt_callback_t)(char* topic, uint8_t* payload, uint16_t length);
 
+// Application-level brewery MQTT functions
 void mqtt_publish_task(void);
 void mqtt_callback(char *topic, uint8_t *payload, uint16_t length);
 
+// Core MQTT client protocol functions
 void mqtt_init(SOCKET sock, const uint8_t* broker_ip, uint16_t port, mqtt_callback_t callback);
 bool mqtt_connect(const char* client_id, const char* user, const char* pass,
                   const char* will_topic, uint8_t will_qos, bool will_retain, const char* will_message);

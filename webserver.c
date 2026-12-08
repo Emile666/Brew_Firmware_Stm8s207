@@ -312,7 +312,7 @@ void run_webserver(void)
     } // while
     if (got_1st_line)
     {   // 1. JSON request for pump status
-        if (strncmp(req_buf, "GET /status", 11) == 0)
+        if (!strncmp(req_buf, "GET /status", 11))
         {
             char json_buf[300];
             char sthlt[10] , sthlt1[10], sthlt2[10], stmlt[10];
@@ -326,14 +326,14 @@ void run_webserver(void)
             uint8_t h1    = hlt_elec1_pwm > 0 ? 1 : 0;
             uint8_t h2    = hlt_elec2_pwm > 0 ? 1 : 0;
             uint8_t h3    = hlt_elec3_pwm > 0 ? 1 : 0; 
-            uint8_t hp    = max_u8(max_u8(hlt_elec1_pwm,hlt_elec2_pwm),
-                                   max_u8(hlt_elec3_pwm,hlt_gas_pwm));
+            uint8_t hp    = max4_u8(hlt_elec1_pwm,hlt_elec2_pwm,
+                                    hlt_elec3_pwm,hlt_gas_pwm);
             uint8_t bg    = BOIL_230Vb   ? 1 : 0; // Read GPIO pin PC4
             uint8_t b1    = bk_elec1_pwm > 0 ? 1 : 0;
             uint8_t b2    = bk_elec2_pwm > 0 ? 1 : 0;
             uint8_t b3    = bk_elec3_pwm > 0 ? 1 : 0; 
-            uint8_t bp    = max_u8(max_u8(bk_elec1_pwm,bk_elec2_pwm),
-                                   max_u8(bk_elec3_pwm,bk_gas_pwm));
+            uint8_t bp    = max4_u8(bk_elec1_pwm,bk_elec2_pwm,
+                                    bk_elec3_pwm,bk_gas_pwm);
             uint8_t vv    = PB_ODR; // read status of all valves
             temp87tos(sthlt ,thlt_temp_87);
             temp87tos(stmlt ,tmlt_temp_87);
@@ -364,7 +364,7 @@ void run_webserver(void)
             EthernetClient_write((const uint8_t *)json_header, strlen(json_header));
             send_chunked(json_buf);
         } // if
-        else if (strncmp(req_buf, "GET /vcmd?", 10) == 0)
+        else if (!strncmp(req_buf, "GET /vcmd?", 10))
         {   // switch valve with "GET /vcmd?v=1&s=1" (or s=0)
             // Position 12 = valve number ('1'..'8'), position 16 = valve state ('0' or '1')
             uint8_t v_nr  = (uint8_t)(req_buf[12] - '0');
@@ -385,7 +385,7 @@ void run_webserver(void)
             } // if
             EthernetClient_write((const uint8_t *)ok_resp, strlen(ok_resp));
         } // else if
-        else if (strncmp(req_buf, "GET /pcmd?", 10) == 0)
+        else if (!strncmp(req_buf, "GET /pcmd?", 10))
         {   // Switch Pump with "GET /pcmd?p=1&s=1" (or s=0)
             // Position 12 = pump number ('1' of '2'), position 16 = pump state ('0' or '1')
             uint8_t p_nr  = (uint8_t)(req_buf[12] - '0');
@@ -419,7 +419,7 @@ void run_webserver(void)
             } // else if
             EthernetClient_write((const uint8_t *)ok_resp, strlen(ok_resp));
         } // else if
-        else if (strncmp(req_buf, "GET /dcmd?", 10) == 0)
+        else if (!strncmp(req_buf, "GET /dcmd?", 10))
         {   // Delayed start with "GET /dcmd?s=1&m=120" (or s=0&m=0)
             // Position 12 = delayed start state ('0' of '1'), position 16 = timer value in minutes
             uint16_t mins = (uint16_t)atoi(&req_buf[16]); 
@@ -437,7 +437,7 @@ void run_webserver(void)
             } // if
             EthernetClient_write((const uint8_t *)ok_resp, strlen(ok_resp));
         } // else if
-        else if (strncmp(req_buf, "GET /hcmd?", 10) == 0)
+        else if (!strncmp(req_buf, "GET /hcmd?", 10))
         {   // HLT control: "GET /hcmd?m=5&p=75"
             // m = bitmask (1=Gas, 4=E1, 8=E2, 16=E3), p = PWM percentage (0..100)
             uint8_t mask = (uint8_t)atoi(&req_buf[12]);
@@ -448,7 +448,7 @@ void run_webserver(void)
             process_pwm_signal(PWM_HLT, pwr, mask); // Set HLT PWM signals
             EthernetClient_write((const uint8_t *)ok_resp, strlen(ok_resp));
         } // else if       
-        else if (strncmp(req_buf, "GET /bcmd?", 10) == 0)
+        else if (!strncmp(req_buf, "GET /bcmd?", 10))
         {   // Boil Kettle control: "GET /bcmd?m=5&p=75"
             // m = bitmask (1=Gas, 4=E1, 8=E2, 16=E3), p = PWM percentage (0..100)
             uint8_t mask = (uint8_t)atoi(&req_buf[12]);
@@ -463,7 +463,7 @@ void run_webserver(void)
         {   // 2. Main webpage request
             EthernetClient_write((const uint8_t *)html_header, strlen(html_header));
             send_chunked(HTML_PAGE1);
-            EthernetClient_write((const uint8_t *)&ebrew_revision[11], 4);
+            EthernetClient_write((const uint8_t *)ebrew_revision, 4);
             send_chunked(HTML_PAGE2);
         } // else
     } // if

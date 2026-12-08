@@ -43,9 +43,10 @@
 extern char rs232_inbuf[];
 
 // Global variables
+const char  *ebrew_revision   = "2.16";    // firmware revision number, change this before committing!
+
 uint8_t      local_ip[4]      = {0,0,0,0}; // local IP address, gets a value from init_WIZ550IO_module() -> dhcp_begin()
 uint16_t     local_port;                   // local port number read back from wiz550i module
-const char  *ebrew_revision   = "$Revision: 2.15 $"; // ebrew revision number
 bool         ethernet_WIZ550i = true;	   // true = start WIZ550i at power-up
 uint8_t      phases_present   = PHASE_L1;  // bit 0: Phase 1 (always set), bit 1: Phase L2, bit 2: Phase L3
 
@@ -55,14 +56,13 @@ extern uint16_t remotePort;  // remote port for the incoming packet whilst it's 
 extern uint8_t  _sock;       // socket ID for Wiz5100
 unsigned char   udp_rcv_buf[UDP_TX_PACKET_MAX_SIZE]; // buffer to hold incoming packet]
 
-extern char  smac[];              // Defined in Ethernet.c
+extern char  smac[];       // Defined in Ethernet.c
 
-extern char     mqtt_user[20];    // mqtt username for MQTT broker login
-extern char     mqtt_pass[20];    // mqtt password for MQTT broker login
-extern char     mqtt_brew[20];    // mqtt unique brewery name: 'brewery' + HW_ID
-extern char     mqtt_name[20];    // mqtt unique name: 'Brew_STM8S207_' + HW_ID
-uint8_t         enable_webserver; // enable or disable webserver
-uint8_t         enable_mqtt;      // enable or disable MQTT client
+char     mqtt_user[20];    // mqtt username for MQTT broker login
+char     mqtt_pass[20];    // mqtt password for MQTT broker login
+char     mqtt_name[20];    // mqtt unique name: 'Brew_STM8S207_' + HW_ID
+uint8_t  enable_webserver; // enable or disable webserver
+uint8_t  enable_mqtt;      // enable or disable MQTT client
 
 //-----------------------------------
 // MQTT configuration & variables
@@ -696,14 +696,12 @@ void owc_task(void)
   ------------------------------------------------------------------*/
 void print_ebrew_revision(char *ver)
 {
-    uint8_t len;
-    char s[30];
+    char    s[10];
     
-    strcpy(ver, "E-Brew stm8s207 rev.");  // welcome message, assure that all is well!
-    len = strlen(ebrew_revision) - 13;  // just get the rev. number
-    strncpy(s,&ebrew_revision[11],len); // example: " 2.11"
-    s[len]   = '\n';
-    s[len+1] = '\0';
+    strcpy(ver, "E-Brew STM8S207 Rev. ");  // welcome message, assure that all is well!
+    memcpy(s, ebrew_revision, 4);          // example: "2.11"
+    s[4] = '\n';
+    s[5] = '\0';
     strcat(ver,s);
 } // print_ebrew_revision()
 
@@ -893,7 +891,8 @@ int main(void)
         dispatch_tasks();                // run the task-scheduler
         switch (rs232_command_handler()) // run command handler continuously
         {
-            case ERR_CMD: uart_printf("Cmd Err\n"); 
+            case ERR_CMD: sprintf(s,"Cmd Err (%s)\n",rs232_inbuf);
+                          uart_printf(s);
                           break;
             case ERR_NUM: sprintf(s,"Num Err (%s)\n",rs232_inbuf);
                           uart_printf(s);  
@@ -925,7 +924,7 @@ int main(void)
                         print_socket_details(MQTT_SOCKET); // print connection details to UART
                         mqtt_publish("brewery/status", "online", true);
                         mqtt_publish("brewery/info/name", mqtt_name, true); // unique name based on HW-id
-                        memcpy(s, &ebrew_revision[11], 4);
+                        memcpy(s, ebrew_revision, 4);
                         s[4] = '\0';
                         mqtt_publish("brewery/info/version",s,true); // version info
                         sprintf(s,"%d.%d.%d.%d:%d",local_ip[0],local_ip[1],local_ip[2],local_ip[3],EBREW_PORT_NR);

@@ -38,5 +38,10 @@ void  temp87tos(char *name, int16_t val_87);
 static inline uint8_t max_u8(uint8_t a, uint8_t b)
 {
     return (a > b) ? a : b;
-};
+} /* max_u8() */
+
+static inline uint8_t max4_u8(uint8_t a, uint8_t b, uint8_t c, uint8_t d)
+{
+    return max_u8(max_u8(a, b), max_u8(c, d));
+} /* max4_u8() */
 #endif

@@ -22,7 +22,6 @@
   ================================================================== */ 
 #include "Dhcp.h"
 #include <string.h>
-#include <stdio.h>
 
 // Initialize function when use the ioShield series (included WIZ550io)
 // WIZ550io has a MAC address which is written after reset.

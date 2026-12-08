@@ -27,7 +27,6 @@ extern uint8_t enable_webserver;     // 1 = webserver is enabled
 extern uint8_t enable_mqtt;          // 1 = MQTT is enabled
 extern char    mqtt_user[20];        // mqtt username for MQTT broker login
 extern char    mqtt_pass[20];        // mqtt password for MQTT broker login
-extern char    mqtt_brew[20];        // mqtt unique brewery name: 'brewery' + HW_ID
 extern char    mqtt_name[20];        // mqtt unique name: 'Brew_STM8S207_' + HW_ID
 
 /*-----------------------------------------------------------------------------
@@ -153,7 +152,6 @@ void read_mqtt_strings(void)
     mqtt_pass[i++] = ch;
   } // while
   mqtt_pass[i] = '\0'; // terminate string
-  sprintf(mqtt_brew,"brewery%d/"      ,eep_read8(EEPARB_HW_ID));
   sprintf(mqtt_name,"Brew_STM8S207_%d",eep_read8(EEPARB_HW_ID));
 } // read_mqtt_strings()
 
